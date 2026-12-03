@@ -104,6 +104,13 @@ class LanTransport(
         .readTimeout(1600, TimeUnit.MILLISECONDS)
         .build()
 
+    private val fastProbeHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .dns(Dns.SYSTEM)
+        .connectTimeout(1100, TimeUnit.MILLISECONDS)
+        .readTimeout(1100, TimeUnit.MILLISECONDS)
+        .build()
+
     private val _uiState = MutableStateFlow(buildInitialState())
     override val uiState: StateFlow<ConnectionUiState> = _uiState.asStateFlow()
 
@@ -137,7 +144,23 @@ class LanTransport(
     override fun start() {
         running = true
         if (workerJob?.isActive == true && activeSocket != null) return
-        launchConnectAttempt(preferManualOnly = false)
+        launchConnectAttempt(preferManualOnly = false, fastAutoProbe = false)
+    }
+
+    /**
+     * Fast Wi-Fi probe used when auto-switching onto a newly joined Wi-Fi network:
+     * connects in ~100ms on Home Wi-Fi, and finishes probing in ~3s on outside public Wi-Fi
+     * so `RelaySocketClient` can cleanly fall back to WAN Relay if the PC isn't on this LAN.
+     */
+    fun startAutoProbe() {
+        running = true
+        val old = activeSocket
+        if (old != null && _uiState.value.socketStatus == SocketStatus.CONNECTED && _uiState.value.desktopOnline) {
+            return
+        }
+        activeSocket = null
+        runCatching { old?.cancel() }
+        launchConnectAttempt(preferManualOnly = false, fastAutoProbe = true)
     }
 
     override fun stop() {
@@ -168,7 +191,7 @@ class LanTransport(
         val old = activeSocket
         activeSocket = null
         runCatching { old?.cancel() }
-        launchConnectAttempt(preferManualOnly = false)
+        launchConnectAttempt(preferManualOnly = false, fastAutoProbe = false)
     }
 
     fun connectWithManualHost(rawInput: String) {
@@ -178,7 +201,7 @@ class LanTransport(
             _uiState.update {
                 it.copy(
                     socketStatus = SocketStatus.ERROR,
-                    lastError = "请输入有效的局域网 IP 地址（例如 192.168.1.100 或 192.168.1.5:18791）"
+                    lastError = "请输入有效的局域网 IP 地址（例如 10.0.0.198 或 192.168.1.5:18791）"
                 )
             }
             return
@@ -189,7 +212,7 @@ class LanTransport(
         activeSocket = null
         runCatching { old?.cancel() }
         running = true
-        launchConnectAttempt(preferManualOnly = true)
+        launchConnectAttempt(preferManualOnly = true, fastAutoProbe = false)
     }
 
     override fun sendPingNow() {
@@ -279,15 +302,20 @@ class LanTransport(
                 )
             }
             if (running) {
-                launchConnectAttempt(preferManualOnly = false)
+                launchConnectAttempt(preferManualOnly = false, fastAutoProbe = false)
             }
         }
     }
 
-    fun notifyNetworkChanged() {
+    fun notifyNetworkChanged(forceReconnect: Boolean = false) {
         _uiState.update { it.copy(networkTypeLabel = detectNetworkLabel()) }
-        if (running && activeSocket == null) {
-            launchConnectAttempt(preferManualOnly = false)
+        if (running && (forceReconnect || activeSocket == null)) {
+            val old = activeSocket
+            if (forceReconnect && old != null) {
+                activeSocket = null
+                runCatching { old.cancel() }
+            }
+            launchConnectAttempt(preferManualOnly = false, fastAutoProbe = false)
         }
     }
 
@@ -316,7 +344,7 @@ class LanTransport(
         )
     }
 
-    private fun launchConnectAttempt(preferManualOnly: Boolean) {
+    private fun launchConnectAttempt(preferManualOnly: Boolean, fastAutoProbe: Boolean) {
         workerJob?.cancel()
         workerJob = scope.launch {
             val deviceId = settingsStore.ensureDeviceId()
@@ -336,7 +364,11 @@ class LanTransport(
                     lanServerOffSuspected = false,
                     lastError = null,
                     networkTypeLabel = detectNetworkLabel(),
-                    modeSwitchingHint = "正在扫描并直连局域网电脑...",
+                    modeSwitchingHint = if (fastAutoProbe) {
+                        "检测到 Wi-Fi，正在主动尝试内网直连..."
+                    } else {
+                        "正在扫描并直连局域网电脑..."
+                    },
                 )
             }
 
@@ -347,7 +379,7 @@ class LanTransport(
 
             if (fastCandidate != null) {
                 val (fastHost, fastPort) = fastCandidate
-                val probed = probeHealthz(fastHost, fastPort)
+                val probed = probeHealthz(fastHost, fastPort, fast = fastAutoProbe)
                 if (!running) return@launch
                 if (probed != null) {
                     currentEndpoint = probed
@@ -386,28 +418,32 @@ class LanTransport(
                             lanDiscoveryFailed = true,
                             lanServerOffSuspected = true,
                             modeSwitchingHint = null,
-                            lastError = "无法连接到 $fastHost:$fastPort，请确认电脑端已切至「内网直连」且处于同一 WiFi"
+                            lastError = "无法连接到 $fastHost:$fastPort，请确认手机与电脑处于同一 Wi-Fi 且电脑端内网通道开启"
                         )
                     }
                     return@launch
                 }
             }
 
-            // 2. UDP Broadcast Discovery (3s timeout, max 2 retries -> handles first-time connect & DHCP IP changes)
+            // 2. UDP Broadcast Discovery (fast 1-pass 2.0s for auto-Wi-Fi probe; 3s × up to 2 retries for manual)
+            val maxRetries = if (fastAutoProbe) 0 else DISCOVERY_MAX_RETRIES
+            val udpTimeoutMs = if (fastAutoProbe) 2_000 else DISCOVERY_TIMEOUT_MS
             var discovered: DiscoveredBridgeEndpoint? = null
-            for (attempt in 0..DISCOVERY_MAX_RETRIES) {
+            for (attempt in 0..maxRetries) {
                 if (!running) return@launch
                 _uiState.update {
                     it.copy(
                         socketStatus = SocketStatus.CONNECTING,
-                        modeSwitchingHint = if (attempt == 0) {
+                        modeSwitchingHint = if (fastAutoProbe) {
+                            "检测到 Wi-Fi，正在局域网广播寻找电脑..."
+                        } else if (attempt == 0) {
                             "正在局域网广播发现电脑 (UDP $discoveryUdpPort)..."
                         } else {
-                            "正在重试局域网发现 (${attempt}/$DISCOVERY_MAX_RETRIES)..."
+                            "正在重试局域网发现 (${attempt}/$maxRetries)..."
                         }
                     )
                 }
-                discovered = discoverViaUdpOnce(DISCOVERY_TIMEOUT_MS)
+                discovered = discoverViaUdpOnce(udpTimeoutMs)
                 if (discovered != null) break
             }
 
@@ -459,13 +495,14 @@ class LanTransport(
         }
     }
 
-    private suspend fun probeHealthz(host: String, port: Int): DiscoveredBridgeEndpoint? = withContext(Dispatchers.IO) {
+    private suspend fun probeHealthz(host: String, port: Int, fast: Boolean = false): DiscoveredBridgeEndpoint? = withContext(Dispatchers.IO) {
         runCatching {
             val req = Request.Builder()
                 .url("http://$host:$port/healthz")
                 .get()
                 .build()
-            probeHttpClient.newCall(req).execute().use { resp ->
+            val client = if (fast) fastProbeHttpClient else probeHttpClient
+            client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val body = resp.body?.string() ?: return@use null
                 val obj = json.parseToJsonElement(body).jsonObject
@@ -914,13 +951,13 @@ class LanTransport(
     }
 
     private fun detectNetworkLabel(): String {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "局域网"
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "无网络"
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi 局域网"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "有线局域网"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "蜂窝网络（内网直连需连同一 WiFi）"
-            else -> "局域网"
+        val snap = PhysicalNetworkDetector.detect(appContext)
+        return when (snap.kind) {
+            NetworkBearerKind.WIFI -> "Wi-Fi 局域网"
+            NetworkBearerKind.ETHERNET -> "有线局域网"
+            NetworkBearerKind.CELLULAR -> "5G/4G 移动网（内网直连需连同一 Wi-Fi）"
+            NetworkBearerKind.NONE -> "无网络"
+            NetworkBearerKind.OTHER -> "局域网"
         }
     }
 }

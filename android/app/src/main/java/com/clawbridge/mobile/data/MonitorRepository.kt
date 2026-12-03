@@ -1236,12 +1236,25 @@ class MonitorRepository(
         }
 
         val cdpAvail = sessObj["cdpAvailable"]?.jsonPrimitive?.booleanOrNull ?: false
-        val msgs = ((p["messages"] as? JsonArray)?.mapIndexedNotNull { idx, el ->
+        val serverMsgs = ((p["messages"] as? JsonArray)?.mapIndexedNotNull { idx, el ->
             runCatching {
                 val parsed = parseChatMessage(el.jsonObject)
                 if (parsed.id.isBlank()) parsed.copy(id = "msg-$idx") else parsed
             }.getOrNull()
         } ?: emptyList()).distinctBy { it.id }
+
+        val nowMs = System.currentTimeMillis()
+        val unconfirmedOptimisticUserMsgs = cur.messages.filter { existing ->
+            existing.role == "user" &&
+                (existing.id.startsWith("local-") || existing.id.startsWith("quick-")) &&
+                nowMs - existing.ts < 45_000L &&
+                serverMsgs.none { srv ->
+                    srv.role == "user" &&
+                        srv.text.trim() == existing.text.trim() &&
+                        srv.ts >= existing.ts - 15_000L
+                }
+        }
+        val msgs = (serverMsgs + unconfirmedOptimisticUserMsgs).distinctBy { it.id }
 
         val subs = ((p["subagents"] as? JsonArray)?.mapNotNull { el ->
             runCatching {

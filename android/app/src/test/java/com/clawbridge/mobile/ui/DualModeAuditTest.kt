@@ -22,9 +22,14 @@ import com.clawbridge.mobile.data.QuotaBucketUi
 import com.clawbridge.mobile.data.QuotaDashboardState
 import com.clawbridge.mobile.data.QuotaGroupCardUi
 import com.clawbridge.mobile.data.SessionSummaryUi
+import com.clawbridge.mobile.net.AutoNetworkDecision
 import com.clawbridge.mobile.net.ConnectionMode
 import com.clawbridge.mobile.net.ConnectionUiState
+import com.clawbridge.mobile.net.NetworkBearerKind
+import com.clawbridge.mobile.net.PhysicalNetworkDetector
+import com.clawbridge.mobile.net.PhysicalNetworkSnapshot
 import com.clawbridge.mobile.net.SocketStatus
+import com.clawbridge.mobile.net.decideAutoNetworkAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -83,7 +88,7 @@ class DualModeAuditTest {
             lanToken = rawSecret,
             bridgeDeviceId = "bridge-pc-01",
             bridgeDeviceName = "DESKTOP-CLAWBRIDGE",
-            connectedIp = "192.168.1.100",
+            connectedIp = "192.168.1.50",
             connectedPort = 18791,
         )
 
@@ -98,17 +103,17 @@ class DualModeAuditTest {
         val snap = store.getSnapshot()
         assertTrue(snap.isPaired)
         assertEquals("DESKTOP-CLAWBRIDGE", snap.bridgeDeviceName)
-        assertEquals("192.168.1.100", snap.knownIp)
+        assertEquals("192.168.1.50", snap.knownIp)
         assertEquals(18791, snap.knownPort)
 
         // Verify clearLanPairing wipes token while keeping knownIp for fast re-discovery
         store.clearLanPairing(keepKnownIp = true)
         assertEquals("", store.getLanToken())
         assertFalse(store.getSnapshot().isPaired)
-        assertEquals("192.168.1.100", store.getSnapshot().knownIp)
+        assertEquals("192.168.1.50", store.getSnapshot().knownIp)
 
         // Verify host:port parser
-        assertEquals("192.168.1.100" to 18791, LanCredentialStore.parseHostAndPort("192.168.1.100"))
+        assertEquals("192.168.1.50" to 18791, LanCredentialStore.parseHostAndPort("192.168.1.50"))
         assertEquals("192.168.1.8" to 18799, LanCredentialStore.parseHostAndPort("ws://192.168.1.8:18799/"))
     }
 
@@ -121,7 +126,7 @@ class DualModeAuditTest {
             paired = true,
             desktopOnline = true,
             latencyMs = 2L,
-            lanConnectedHost = "192.168.1.100:18791",
+            lanConnectedHost = "192.168.1.50:18791",
             lanPairedDeviceName = "DESKTOP-CLAWBRIDGE",
             networkTypeLabel = "Wi-Fi 局域网",
         )
@@ -130,8 +135,8 @@ class DualModeAuditTest {
                 id = "s-lan-1",
                 source = "antigravity",
                 title = "ClawBridge 双模式内网直连联调",
-                project = "ClawBridge",
-                workspacePath = "C:/Projects/ClawBridge",
+                project = "手机管理",
+                workspacePath = "C:/Projects/ClawBridgeDemo",
                 preview = "局域网 WebSocket 直连延迟 2ms，双向收发正常",
                 status = "running",
                 stepCount = 16,
@@ -182,7 +187,7 @@ class DualModeAuditTest {
             socketStatus = SocketStatus.CONNECTED,
             paired = false,
             desktopOnline = false,
-            lanConnectedHost = "192.168.1.100:18791",
+            lanConnectedHost = "192.168.1.50:18791",
             lanDiscoveredDeviceName = "DESKTOP-CLAWBRIDGE",
             networkTypeLabel = "Wi-Fi 局域网",
         )
@@ -277,10 +282,10 @@ class DualModeAuditTest {
 
         // Verify manual IP fallback input & submit
         composeRule.onNodeWithTag("lan_manual_ip_input").performTextClearance()
-        composeRule.onNodeWithTag("lan_manual_ip_input").performTextInput("192.168.1.100")
+        composeRule.onNodeWithTag("lan_manual_ip_input").performTextInput("192.168.1.50")
         composeRule.onNodeWithTag("btn_lan_manual_connect").performClick()
         composeRule.waitForIdle()
-        assertEquals("192.168.1.100", manualHostSubmitted)
+        assertEquals("192.168.1.50", manualHostSubmitted)
 
         // Verify explicit one-tap switch back to WAN (never silent auto-switch)
         assertFalse(switchedBackToWan)
@@ -288,5 +293,144 @@ class DualModeAuditTest {
         composeRule.waitForIdle()
         assertNotNull(manualHostSubmitted)
         assertTrue(switchedBackToWan)
+    }
+
+    @Test
+    fun verifySmartWifiAndCellularAutoSwitchingStateMachine() {
+        val homeWifi = PhysicalNetworkDetector.classifyCapabilities(
+            networkHandle = 101L,
+            hasWifi = true,
+            hasEthernet = false,
+            hasCellular = false,
+        )!!
+        val cellular5g = PhysicalNetworkDetector.classifyCapabilities(
+            networkHandle = 202L,
+            hasWifi = false,
+            hasEthernet = false,
+            hasCellular = true,
+        )!!
+        val coffeeShopWifi = PhysicalNetworkDetector.classifyCapabilities(
+            networkHandle = 303L,
+            hasWifi = true,
+            hasEthernet = false,
+            hasCellular = false,
+        )!!
+
+        assertEquals(NetworkBearerKind.WIFI, homeWifi.kind)
+        assertEquals(NetworkBearerKind.CELLULAR, cellular5g.kind)
+
+        // 1. 5G -> Home Wi-Fi: proactively switches from WAN to LAN
+        val toHomeDecision = decideAutoNetworkAction(
+            net = homeWifi,
+            currentMode = ConnectionMode.WAN,
+            autoNetworkSwitchEnabled = true,
+            isWanConfiguredOrPaired = true,
+            manualOverrideNetworkKey = null,
+            autoProbeFailedNetworkKey = null,
+        )
+        assertTrue(toHomeDecision is AutoNetworkDecision.SwitchToLanAutoProbe)
+
+        // 2. Home Wi-Fi -> 5G/4G Cellular: automatically switches from LAN to WAN
+        val toCellularDecision = decideAutoNetworkAction(
+            net = cellular5g,
+            currentMode = ConnectionMode.LAN,
+            autoNetworkSwitchEnabled = true,
+            isWanConfiguredOrPaired = true,
+            manualOverrideNetworkKey = null,
+            autoProbeFailedNetworkKey = null,
+        )
+        assertTrue(toCellularDecision is AutoNetworkDecision.SwitchToWan)
+
+        // 3. Pure LAN-only user (no WAN VPS configured) on 5G/4G: never hijacks onto empty placeholder
+        val pureLanUserOnCellular = decideAutoNetworkAction(
+            net = cellular5g,
+            currentMode = ConnectionMode.LAN,
+            autoNetworkSwitchEnabled = true,
+            isWanConfiguredOrPaired = false,
+            manualOverrideNetworkKey = null,
+            autoProbeFailedNetworkKey = null,
+        )
+        assertEquals(AutoNetworkDecision.KeepCurrent, pureLanUserOnCellular)
+
+        // 4. Outside Coffee-Shop Wi-Fi where auto-probe already failed & fell back to WAN: stays on WAN (no loop!)
+        val coffeeAfterFallback = decideAutoNetworkAction(
+            net = coffeeShopWifi,
+            currentMode = ConnectionMode.WAN,
+            autoNetworkSwitchEnabled = true,
+            isWanConfiguredOrPaired = true,
+            manualOverrideNetworkKey = null,
+            autoProbeFailedNetworkKey = coffeeShopWifi.networkKey,
+        )
+        assertEquals(AutoNetworkDecision.KeepCurrent, coffeeAfterFallback)
+
+        // 5. Returning from Coffee-Shop Wi-Fi to Home Wi-Fi (different networkKey): proactively probes LAN again!
+        val backHomeAfterCoffee = decideAutoNetworkAction(
+            net = homeWifi,
+            currentMode = ConnectionMode.WAN,
+            autoNetworkSwitchEnabled = true,
+            isWanConfiguredOrPaired = true,
+            manualOverrideNetworkKey = null,
+            autoProbeFailedNetworkKey = coffeeShopWifi.networkKey,
+        )
+        assertTrue(backHomeAfterCoffee is AutoNetworkDecision.SwitchToLanAutoProbe)
+
+        // 6. Manual user tap on Home Wi-Fi pins WAN on `homeWifi.networkKey`, then resumes on network change
+        val manualPinned = decideAutoNetworkAction(
+            net = homeWifi,
+            currentMode = ConnectionMode.WAN,
+            autoNetworkSwitchEnabled = true,
+            isWanConfiguredOrPaired = true,
+            manualOverrideNetworkKey = homeWifi.networkKey,
+            autoProbeFailedNetworkKey = null,
+        )
+        assertEquals(AutoNetworkDecision.KeepCurrent, manualPinned)
+    }
+
+    @Test
+    fun verifyAutoRoamingTopBarStripAndTogglePill360dp() {
+        var autoToggledCount = 0
+        val cellularWanState = ConnectionUiState(
+            connectionMode = ConnectionMode.WAN,
+            socketStatus = SocketStatus.CONNECTED,
+            paired = true,
+            desktopOnline = true,
+            latencyMs = 42L,
+            physicalNetworkKind = NetworkBearerKind.CELLULAR,
+            networkTypeLabel = "5G/4G 移动网",
+            autoNetworkSwitch = true,
+            autoSwitchPausedOnCurrentNet = false,
+        )
+
+        renderAndSave("04_auto_roaming_5g_wan_360dp.png") {
+            ClawBridgeRootShell(
+                currentTab = 0,
+                onTabSelected = {},
+                connState = cellularWanState,
+                tierCode = "ULTRA",
+                sessionCount = 3,
+                onTopRefresh = {},
+                onToggleAutoNetworkSwitch = { autoToggledCount++ },
+            ) {
+                HomeScreen(
+                    connState = cellularWanState,
+                    quotaState = QuotaDashboardState(planName = "Google AI Ultra", tierCode = "ULTRA"),
+                    pendingApprovalCount = 0,
+                    pendingApprovals = emptyList(),
+                    hasPinConfigured = true,
+                    onApproveItem = {},
+                    onRejectItem = {},
+                    onPairSubmit = {},
+                    onPingOrReconnect = {},
+                    onOpenSessions = {},
+                    onOpenSettings = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("智能随网: 开").assertIsDisplayed()
+        composeRule.onNodeWithText("当前 5G/4G · 自动走外网中继").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn_toggle_auto_network").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, autoToggledCount)
     }
 }

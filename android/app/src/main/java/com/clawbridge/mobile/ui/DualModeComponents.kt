@@ -19,6 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CellTower
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
+import com.clawbridge.mobile.net.NetworkBearerKind
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -71,11 +74,44 @@ import com.clawbridge.mobile.net.SocketStatus
 internal fun DualModeTopSwitchBar(
     connState: ConnectionUiState,
     onSwitchMode: (ConnectionMode) -> Unit,
+    onToggleAutoNetworkSwitch: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val isLan = connState.connectionMode == ConnectionMode.LAN
 
     val (activeStatusText, activeDotColor) = resolveModeBadgeStatus(connState)
+    val netIcon = when (connState.physicalNetworkKind) {
+        NetworkBearerKind.WIFI, NetworkBearerKind.ETHERNET -> Icons.Rounded.Wifi
+        NetworkBearerKind.CELLULAR -> Icons.Rounded.CellTower
+        else -> Icons.Rounded.Public
+    }
+    val netShort = when (connState.physicalNetworkKind) {
+        NetworkBearerKind.WIFI -> "Wi-Fi"
+        NetworkBearerKind.ETHERNET -> "有线网"
+        NetworkBearerKind.CELLULAR -> "5G/4G"
+        NetworkBearerKind.NONE -> "无网络"
+        NetworkBearerKind.OTHER -> connState.networkTypeLabel.ifBlank { "在线" }
+    }
+    val roamingSummary = when {
+        !connState.modeSwitchingHint.isNullOrBlank() -> connState.modeSwitchingHint
+        connState.autoNetworkSwitch && connState.autoSwitchPausedOnCurrentNet ->
+            "当前 $netShort · 已临时手动固定（换网自动恢复）"
+        connState.autoNetworkSwitch && connState.physicalNetworkKind.isLocalLanCapable ->
+            "当前 $netShort · 自动优先内网直连"
+        connState.autoNetworkSwitch && connState.physicalNetworkKind == NetworkBearerKind.CELLULAR ->
+            "当前 $netShort · 自动走外网中继"
+        connState.autoNetworkSwitch ->
+            "当前 $netShort · 智能随网切换已开启"
+        else ->
+            "当前 $netShort · 智能随网已关闭（手动模式）"
+    }
+
+    val autoActive = connState.autoNetworkSwitch && !connState.autoSwitchPausedOnCurrentNet
+    val autoPillText = when {
+        connState.autoNetworkSwitch && connState.autoSwitchPausedOnCurrentNet -> "恢复自动"
+        connState.autoNetworkSwitch -> "智能随网: 开"
+        else -> "智能随网: 关"
+    }
 
     Surface(
         color = ClawColors.ChromeBar,
@@ -90,7 +126,7 @@ internal fun DualModeTopSwitchBar(
                 border = BorderStroke(1.dp, ClawColors.BorderStrong),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 4.dp)
                     .heightIn(min = 58.dp)
             ) {
                 Row(
@@ -102,7 +138,7 @@ internal fun DualModeTopSwitchBar(
                 ) {
                     ModeSegmentButton(
                         title = "内网直连",
-                        subtitle = if (isLan) activeStatusText else "局域网低延迟",
+                        subtitle = if (isLan) activeStatusText else "Wi-Fi 自动优先",
                         icon = Icons.Rounded.Wifi,
                         selected = isLan,
                         dotColor = if (isLan) activeDotColor else ClawColors.TextMuted.copy(alpha = 0.55f),
@@ -115,7 +151,7 @@ internal fun DualModeTopSwitchBar(
 
                     ModeSegmentButton(
                         title = "外网中继",
-                        subtitle = if (!isLan) activeStatusText else "跨网云端转发",
+                        subtitle = if (!isLan) activeStatusText else "5G/4G 自动切换",
                         icon = Icons.Rounded.Public,
                         selected = !isLan,
                         dotColor = if (!isLan) activeDotColor else ClawColors.TextMuted.copy(alpha = 0.55f),
@@ -125,6 +161,87 @@ internal fun DualModeTopSwitchBar(
                         onClick = { if (isLan) onSwitchMode(ConnectionMode.WAN) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            // Compact Smart Network Auto-Roaming Strip (Wi-Fi -> LAN / 5G·4G -> WAN)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 12.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = netIcon,
+                        contentDescription = null,
+                        tint = if (!connState.modeSwitchingHint.isNullOrBlank()) ClawColors.Accent else ClawColors.TextSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = roamingSummary,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = if (!connState.modeSwitchingHint.isNullOrBlank()) ClawColors.Accent else ClawColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    color = when {
+                        autoActive -> ClawColors.AccentSoft
+                        connState.autoSwitchPausedOnCurrentNet -> ClawColors.WarningBg
+                        else -> ClawColors.SurfaceElevated
+                    },
+                    shape = CircleShape,
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            autoActive -> ClawColors.AccentBorder
+                            connState.autoSwitchPausedOnCurrentNet -> ClawColors.WarningBorder
+                            else -> ClawColors.Border
+                        }
+                    ),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onToggleAutoNetworkSwitch() }
+                        .testTag("btn_toggle_auto_network")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = when {
+                                autoActive -> ClawColors.Accent
+                                connState.autoSwitchPausedOnCurrentNet -> ClawColors.Warning
+                                else -> ClawColors.TextMuted
+                            },
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = autoPillText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = when {
+                                autoActive -> ClawColors.Accent
+                                connState.autoSwitchPausedOnCurrentNet -> ClawColors.Warning
+                                else -> ClawColors.TextMuted
+                            },
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
             HorizontalDivider(color = ClawColors.Border, thickness = 1.dp)
@@ -328,7 +445,7 @@ internal fun LanMismatchAndDiscoveryCard(
                 OutlinedTextField(
                     value = manualIpInput,
                     onValueChange = { manualIpInput = it.trim() },
-                    placeholder = { Text("例如 192.168.1.100", maxLines = 1) },
+                    placeholder = { Text("例如 10.0.0.198", maxLines = 1) },
                     singleLine = true,
                     shape = ClawDimens.NestedShape,
                     colors = clawTextFieldColors(),
@@ -542,7 +659,7 @@ internal fun LanPairingGuideCard(
                     OutlinedTextField(
                         value = manualIpInput,
                         onValueChange = { manualIpInput = it.trim() },
-                        placeholder = { Text("例如 192.168.1.100:18791") },
+                        placeholder = { Text("例如 10.0.0.198:18791") },
                         singleLine = true,
                         shape = ClawDimens.NestedShape,
                         colors = clawTextFieldColors(),
@@ -626,7 +743,7 @@ internal fun LanSettingsCard(
                 value = manualHost,
                 onValueChange = { manualHost = it.trim() },
                 label = { Text("电脑局域网 IP（可选兜底，留空自动发现）") },
-                placeholder = { Text("例如 192.168.1.100 或 192.168.1.5:18791") },
+                placeholder = { Text("例如 10.0.0.198 或 192.168.1.5:18791") },
                 singleLine = true,
                 shape = ClawDimens.NestedShape,
                 colors = clawTextFieldColors(),

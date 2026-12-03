@@ -203,9 +203,11 @@ class RelayTransport(
         }
     }
 
-    fun notifyNetworkChanged() {
+    fun notifyNetworkChanged(forceReconnect: Boolean = false) {
         _uiState.update { it.copy(networkTypeLabel = detectNetworkLabel()) }
-        if (running) reconnectNow()
+        if (running && (forceReconnect || activeSocket == null || _uiState.value.socketStatus != SocketStatus.CONNECTED)) {
+            reconnectNow()
+        }
     }
 
     override fun sendEnvelope(
@@ -271,15 +273,6 @@ class RelayTransport(
     }
 
     private suspend fun openSessionOnce(cfg: AppSettings): Boolean {
-        if (!cfg.isRelayConfigured) {
-            _uiState.update {
-                it.copy(
-                    socketStatus = SocketStatus.DISCONNECTED,
-                    lastError = "外网模式需先前往「设置」填写自建 VPS 中继地址（同一 WiFi 下可直接点击顶部「内网直连」免服务器使用）"
-                )
-            }
-            return false
-        }
         // Hard security requirement: WAN Relay must use TLS; block plaintext ws:// except localhost
         val lower = cfg.relayUrl.lowercase()
         if (lower.startsWith("ws://") && !lower.contains("127.0.0.1") && !lower.contains("localhost")) {
@@ -553,14 +546,7 @@ class RelayTransport(
     }
 
     private fun detectNetworkLabel(): String {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return "未知网络"
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "无网络"
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "蜂窝移动网 (5G/4G)"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "有线网络"
-            else -> "在线网络"
-        }
+        return PhysicalNetworkDetector.detect(appContext).displayLabel
     }
 
     @SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")

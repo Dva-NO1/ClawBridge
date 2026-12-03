@@ -194,7 +194,10 @@ fun SessionDetailScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var subTab by rememberSaveable { mutableIntStateOf(0) }
-    var draftMessage by rememberSaveable(detail.session.id) { mutableStateOf("") }
+    var draftMessage by remember(detail.session.id) {
+        mutableStateOf(settingsStore?.getSessionDraft(detail.session.id).orEmpty())
+    }
+    val latestDraft by rememberUpdatedState(draftMessage)
     var showModelPicker by remember { mutableStateOf(false) }
     var stagedAttachment by remember(detail.session.id) { mutableStateOf<StagedAttachmentUi?>(null) }
     var freeCopyDialogText by remember { mutableStateOf<String?>(null) }
@@ -266,6 +269,7 @@ fun SessionDetailScreen(
 
     DisposableEffect(detail.session.id) {
         onDispose {
+            settingsStore?.saveSessionDraft(detail.session.id, latestDraft)
             if (initialScrollRestored && settingsStore != null && currentMessages.isNotEmpty()) {
                 val idx = listState.firstVisibleItemIndex.coerceIn(0, currentMessages.lastIndex)
                 val offset = listState.firstVisibleItemScrollOffset
@@ -468,7 +472,10 @@ fun SessionDetailScreen(
                 sending = actionFeedback.sending || uploadStatus.active,
                 draft = draftMessage,
                 stagedAttachment = stagedAttachment,
-                onDraftChange = { draftMessage = it },
+                onDraftChange = {
+                    draftMessage = it
+                    settingsStore?.saveSessionDraft(detail.session.id, it)
+                },
                 onPickImage = { pickImageLauncher.launch("image/*") },
                 onPickFile = { pickFileLauncher.launch("*/*") },
                 onRemoveAttachment = { stagedAttachment = null },
@@ -510,6 +517,7 @@ fun SessionDetailScreen(
                         ) {
                             stagedAttachment = null
                             draftMessage = ""
+                            settingsStore?.clearSessionDraft(detail.session.id)
                             onUploadAttachment(att, true, toSend)
                             scope.launch {
                                 runCatching {
@@ -526,6 +534,7 @@ fun SessionDetailScreen(
                             forcePin = false
                         ) {
                             draftMessage = ""
+                            settingsStore?.clearSessionDraft(detail.session.id)
                             onSendChat(toSend)
                             scope.launch {
                                 runCatching {

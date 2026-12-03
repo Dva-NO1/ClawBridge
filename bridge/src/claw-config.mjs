@@ -207,7 +207,7 @@ function defaultConfig() {
     trustSelfSigned: false,
     cdpPort: 9222,
     antigravityExePath: path.join(localAppData, 'Programs', 'antigravity', 'Antigravity.exe'),
-    targetAntigravityVersion: '2.34.0',
+    targetAntigravityVersion: '2.35.2',
     quotaRefreshIntervalSec: 300,
     metricsEnabled: true,
     lanEnabled: true,

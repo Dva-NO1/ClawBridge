@@ -1009,6 +1009,45 @@ namespace ClawBridgeDesktop
             return "node.exe";
         }
 
+        private string ResolveBridgeRootDir()
+        {
+            if (File.Exists(Path.Combine(_baseDir, "src", "index.mjs"))) return _baseDir;
+
+            try
+            {
+                string hintPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "clawbridge",
+                    "bridge-root.txt"
+                );
+                if (File.Exists(hintPath))
+                {
+                    string hinted = File.ReadAllText(hintPath, Encoding.UTF8).Trim();
+                    if (!string.IsNullOrEmpty(hinted) && File.Exists(Path.Combine(hinted, "src", "index.mjs")))
+                    {
+                        return hinted;
+                    }
+                }
+            }
+            catch { }
+
+            string[] commonDirs = new[]
+            {
+                Path.Combine(_baseDir, "bridge"),
+                Path.GetFullPath(Path.Combine(_baseDir, "..", "bridge")),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ClawBridge", "bridge")
+            };
+            foreach (string d in commonDirs)
+            {
+                try
+                {
+                    if (File.Exists(Path.Combine(d, "src", "index.mjs"))) return d;
+                }
+                catch { }
+            }
+            return _baseDir;
+        }
+
         private void EnsureBackendRunning()
         {
             if (_launchingDaemon || (DateTime.UtcNow - _lastLaunchAttempt).TotalSeconds < 4)
@@ -1021,7 +1060,8 @@ namespace ClawBridgeDesktop
             {
                 try
                 {
-                    string scriptPath = Path.Combine(_baseDir, "src", "index.mjs");
+                    string bridgeRoot = ResolveBridgeRootDir();
+                    string scriptPath = Path.Combine(bridgeRoot, "src", "index.mjs");
                     if (!File.Exists(scriptPath))
                     {
                         Dispatcher.BeginInvoke(new Action(() => ShowBackendStarting("未找到后台脚本: " + scriptPath)));
@@ -1033,7 +1073,7 @@ namespace ClawBridgeDesktop
                     {
                         FileName = nodeExe,
                         Arguments = "--no-warnings \"" + scriptPath + "\"",
-                        WorkingDirectory = _baseDir,
+                        WorkingDirectory = bridgeRoot,
                         CreateNoWindow = true,
                         UseShellExecute = false,
                         WindowStyle = ProcessWindowStyle.Hidden

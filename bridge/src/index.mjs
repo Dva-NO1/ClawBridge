@@ -141,6 +141,11 @@ if (args.has('--trigger-repair')) {
 
 async function main() {
   const config = loadConfig();
+  try {
+    const bridgeRoot = path.resolve(import.meta.dirname, '..');
+    fs.mkdirSync(path.dirname(getConfigPath()), { recursive: true });
+    fs.writeFileSync(path.join(path.dirname(getConfigPath()), 'bridge-root.txt'), bridgeRoot, 'utf-8');
+  } catch { /* ignore */ }
   logger.info('Main', `Starting ClawBridge Desktop (config: ${getConfigPath()})`);
   logger.info('Main', `Relay URL: ${config.relayUrl} | Device ID: ${config.deviceId}`);
 

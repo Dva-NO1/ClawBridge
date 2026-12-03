@@ -165,6 +165,7 @@ fun ClawBridgeMainApp(
     val projectCreation by monitorRepository.projectCreation.collectAsState()
     val antigravityModels by monitorRepository.antigravityModels.collectAsState()
     val codexModels by monitorRepository.codexModels.collectAsState()
+    val sessionDrafts by settingsStore.draftsFlow.collectAsState()
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
     var globalPinGate by remember { mutableStateOf<Triple<String, String, () -> Unit>?>(null) }
@@ -277,6 +278,7 @@ fun ClawBridgeMainApp(
         isDarkMode = appSettings.themeConfig.isDarkMode,
         onToggleDarkMode = { scope.launch { settingsStore.toggleDarkMode() } },
         onSwitchMode = { mode -> socketClient.switchMode(mode) },
+        onToggleAutoNetworkSwitch = { socketClient.toggleOrResumeAutoNetworkSwitch() },
         onTopRefresh = {
             if (connState.socketStatus == SocketStatus.CONNECTED && connState.paired) {
                 socketClient.sendPingNow()
@@ -339,6 +341,7 @@ fun ClawBridgeMainApp(
                 connState = connState,
                 sessions = sessions,
                 pinnedIds = appSettings.pinnedSessionIds,
+                sessionDrafts = sessionDrafts,
                 onRefresh = { monitorRepository.refreshSessions() },
                 onTogglePin = { sid -> scope.launch { settingsStore.togglePinSession(sid) } },
                 onOpenSession = { summary -> monitorRepository.openSession(summary) },
@@ -419,6 +422,9 @@ fun ClawBridgeMainApp(
                         settingsStore.updatePreferences(taskDoneNotifyEnabled = enabled)
                     }
                 },
+                onSetAutoNetworkSwitch = { enabled ->
+                    socketClient.setAutoNetworkSwitchEnabled(enabled)
+                },
                 onRequestBatteryWhitelist = onRequestBatteryWhitelist,
                 onOpenRomAutostartSettings = onOpenRomAutostartSettings,
                 onNavigateHomeForPair = { currentTab = 0 }
@@ -439,6 +445,7 @@ internal fun ClawBridgeRootShell(
     isDarkMode: Boolean = ClawColors.isDark,
     onToggleDarkMode: () -> Unit = {},
     onSwitchMode: (ConnectionMode) -> Unit = {},
+    onToggleAutoNetworkSwitch: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -497,7 +504,8 @@ internal fun ClawBridgeRootShell(
                 if (currentTab == 0 || currentTab == 1) {
                     DualModeTopSwitchBar(
                         connState = connState,
-                        onSwitchMode = onSwitchMode
+                        onSwitchMode = onSwitchMode,
+                        onToggleAutoNetworkSwitch = onToggleAutoNetworkSwitch
                     )
                 }
             }
@@ -1344,6 +1352,7 @@ internal fun SessionsScreen(
     connState: ConnectionUiState,
     sessions: List<SessionSummaryUi>,
     pinnedIds: Set<String>,
+    sessionDrafts: Map<String, String> = emptyMap(),
     onRefresh: () -> Unit,
     onTogglePin: (String) -> Unit,
     onOpenSession: (SessionSummaryUi) -> Unit,
@@ -1925,6 +1934,7 @@ internal fun SessionsScreen(
                         CompactSessionRow(
                             model = entry.model,
                             isPinned = entry.isPinned,
+                            draftText = sessionDrafts[entry.model.raw.id].orEmpty(),
                             showProjectInline = entry.showProjectInline,
                             showBottomDivider = entry.showBottomDivider,
                             nowMs = nowDayKey,
@@ -2122,6 +2132,7 @@ private fun CollapsibleProjectHeaderRow(
 private fun CompactSessionRow(
     model: SessionDisplayModel,
     isPinned: Boolean,
+    draftText: String = "",
     showProjectInline: Boolean,
     showBottomDivider: Boolean,
     nowMs: Long,
@@ -2129,6 +2140,7 @@ private fun CompactSessionRow(
     onLongClick: () -> Unit,
 ) {
     val item = model.raw
+    val cleanDraft = remember(draftText) { draftText.trim().replace(Regex("\\s+"), " ") }
     val isRunning = item.status == "running"
     val isWaiting = item.status == "waiting_approval"
     val isError = item.status == "error"
@@ -2247,7 +2259,19 @@ private fun CompactSessionRow(
                                 )
                             }
                         }
-                        if (previewLineText.isNotBlank()) {
+                        if (cleanDraft.isNotEmpty()) {
+                            Text(
+                                text = "[草稿] $cleanDraft",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                color = ClawColors.Warning,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        } else if (previewLineText.isNotBlank()) {
                             Text(
                                 text = previewLineText,
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
@@ -2758,6 +2782,7 @@ internal fun SettingsScreenContent(
     onSavePin: (String) -> Unit,
     onUpdatePrefs: (Boolean?, Boolean?, Boolean?, String?, String?) -> Unit,
     onUpdateTaskDoneNotify: (Boolean) -> Unit = {},
+    onSetAutoNetworkSwitch: (Boolean) -> Unit = {},
     onRequestBatteryWhitelist: () -> Unit,
     onOpenRomAutostartSettings: () -> Unit,
     onNavigateHomeForPair: () -> Unit,
@@ -2921,7 +2946,7 @@ internal fun SettingsScreenContent(
                     label = { Text("电脑项目根目录路径") },
                     placeholder = {
                         Text(
-                            workspaceConfig.defaultDesktopDir.ifBlank { "C:\\Users\\<User>\\Desktop" }
+                            workspaceConfig.defaultDesktopDir.ifBlank { "C:\\Users\\Developer\\Desktop" }
                         )
                     },
                     singleLine = true,
@@ -2973,6 +2998,51 @@ internal fun SettingsScreenContent(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
+                }
+            }
+        }
+
+        // 1. 智能随网自动切换（Wi-Fi 自动切内网 / 5G·4G 自动切外网）
+        Card(
+            shape = ClawDimens.CardShape,
+            colors = CardDefaults.cardColors(containerColor = ClawColors.Surface),
+            border = BorderStroke(1.dp, ClawColors.AccentBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(ClawDimens.CardPadding),
+                verticalArrangement = Arrangement.spacedBy(ClawDimens.SpaceMd)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "智能网络自动切换（出门免手动切换）",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = ClawColors.TextPrimary
+                        )
+                        Text(
+                            text = "• 连上 Wi-Fi 时：主动切换为「内网直连」（若在咖啡厅/公司等外部 Wi-Fi 未发现电脑且已配好中继，约 3 秒自动回退外网中继）\n• 变成 5G / 4G 移动网时：立即自动切换为「外网中继」",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ClawColors.TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = appSettings.autoNetworkSwitch,
+                        colors = switchColors,
+                        onCheckedChange = { want ->
+                            onSetAutoNetworkSwitch(want)
+                            statusBanner = if (want) {
+                                "已开启智能网络切换：Wi-Fi 自动优先内网，5G/4G 自动走外网"
+                            } else {
+                                "已关闭智能网络切换，将固定使用手动选择的通道"
+                            }
+                        },
+                        modifier = Modifier.testTag("switch_auto_network")
+                    )
                 }
             }
         }

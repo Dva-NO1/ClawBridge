@@ -13,11 +13,15 @@ import com.clawbridge.mobile.ui.SectionColorOverrides
 import com.clawbridge.mobile.ui.ThemeConfig
 import com.clawbridge.mobile.ui.ThemeSectionKey
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "clawbridge_settings")
 
@@ -40,6 +44,7 @@ data class AppSettings(
     val pinnedSessionIds: Set<String> = emptySet(),
     val projectsRootDir: String = "",
     val connectionMode: ConnectionMode = ConnectionMode.WAN,
+    val autoNetworkSwitch: Boolean = true,
     val themeConfig: ThemeConfig = ThemeConfig(),
 ) {
     val isPaired: Boolean
@@ -77,6 +82,7 @@ class SettingsStore(private val context: Context) {
         val PINNED_SESSIONS = stringSetPreferencesKey("pinned_session_ids")
         val PROJECTS_ROOT_DIR = stringPreferencesKey("projects_root_dir")
         val CONNECTION_MODE = stringPreferencesKey("connection_mode")
+        val AUTO_NETWORK_SWITCH = booleanPreferencesKey("auto_network_switch")
         val THEME_DARK_MODE = booleanPreferencesKey("theme_dark_mode")
         val THEME_DARK_OVERRIDES = stringPreferencesKey("theme_dark_overrides")
         val THEME_LIGHT_OVERRIDES = stringPreferencesKey("theme_light_overrides")
@@ -105,6 +111,7 @@ class SettingsStore(private val context: Context) {
             pinnedSessionIds = p[Keys.PINNED_SESSIONS] ?: emptySet(),
             projectsRootDir = p[Keys.PROJECTS_ROOT_DIR] ?: "",
             connectionMode = ConnectionMode.fromWire(p[Keys.CONNECTION_MODE]),
+            autoNetworkSwitch = p[Keys.AUTO_NETWORK_SWITCH] ?: true,
             themeConfig = ThemeConfig(
                 isDarkMode = isDark,
                 darkOverrides = darkOv,
@@ -116,6 +123,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setConnectionMode(mode: ConnectionMode) {
         context.dataStore.edit { p ->
             p[Keys.CONNECTION_MODE] = mode.wireValue
+        }
+    }
+
+    suspend fun setAutoNetworkSwitch(enabled: Boolean) {
+        context.dataStore.edit { p ->
+            p[Keys.AUTO_NETWORK_SWITCH] = enabled
         }
     }
 
@@ -165,6 +178,57 @@ class SettingsStore(private val context: Context) {
             val cur = p[Keys.PINNED_SESSIONS] ?: emptySet()
             p[Keys.PINNED_SESSIONS] = if (sessionId in cur) cur - sessionId else cur + sessionId
         }
+    }
+
+    // ─── Per-Session Unsent Chat Input Draft Cache (Memory + Disk) ────────────
+    private val draftPrefs by lazy {
+        context.getSharedPreferences("clawbridge_chat_drafts", Context.MODE_PRIVATE)
+    }
+
+    private val draftMemoryCache = ConcurrentHashMap<String, String>()
+    private val _draftsFlow = MutableStateFlow<Map<String, String>>(emptyMap())
+    val draftsFlow: StateFlow<Map<String, String>> = _draftsFlow.asStateFlow()
+
+    init {
+        runCatching {
+            val loaded = mutableMapOf<String, String>()
+            for ((k, v) in draftPrefs.all) {
+                if (k.startsWith("draft_") && v is String && v.isNotEmpty()) {
+                    val sid = k.removePrefix("draft_")
+                    if (sid.isNotBlank()) {
+                        loaded[sid] = v
+                        draftMemoryCache[sid] = v
+                    }
+                }
+            }
+            _draftsFlow.value = loaded.toMap()
+        }
+    }
+
+    fun getSessionDraft(sessionId: String): String {
+        if (sessionId.isBlank()) return ""
+        return draftMemoryCache[sessionId] ?: draftPrefs.getString("draft_$sessionId", "") ?: ""
+    }
+
+    fun saveSessionDraft(sessionId: String, draft: String) {
+        if (sessionId.isBlank()) return
+        if (draft.isEmpty()) {
+            clearSessionDraft(sessionId)
+            return
+        }
+        if (draftMemoryCache[sessionId] == draft) return
+        draftMemoryCache[sessionId] = draft
+        _draftsFlow.value = draftMemoryCache.toMap()
+        draftPrefs.edit().putString("draft_$sessionId", draft).apply()
+    }
+
+    fun clearSessionDraft(sessionId: String) {
+        if (sessionId.isBlank()) return
+        val removed = draftMemoryCache.remove(sessionId)
+        if (removed != null) {
+            _draftsFlow.value = draftMemoryCache.toMap()
+        }
+        draftPrefs.edit().remove("draft_$sessionId").apply()
     }
 
     // ─── Per-Session Reading Position Memory (Last-Seen Chat Position) ────────
