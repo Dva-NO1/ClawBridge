@@ -145,6 +145,27 @@ class RelayTransport(
         }
     }
 
+    override fun onForegroundResume() {
+        if (!running) return
+        start()
+        val ws = activeSocket
+        if (ws == null || _uiState.value.socketStatus != SocketStatus.CONNECTED) {
+            reconnectNow()
+            return
+        }
+        val beforeRx = lastRxAtMs
+        if (!sendEnvelope("ping", buildJsonObject { })) {
+            reconnectNow()
+            return
+        }
+        scope.launch {
+            delay(2_500L)
+            if (running && activeSocket === ws && lastRxAtMs <= beforeRx) {
+                reconnectNow()
+            }
+        }
+    }
+
     override fun submitPairingCode(code: String) {
         val trimmed = code.trim()
         if (!trimmed.matches(Regex("^\\d{6}$"))) {

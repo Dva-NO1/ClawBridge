@@ -552,6 +552,19 @@ class RelaySocketClient(
         }
     }
 
+    override fun onForegroundResume() {
+        scope.launch {
+            if (!started) {
+                start()
+                return@launch
+            }
+            if (latestSettings.autoNetworkSwitch) {
+                evaluateNetworkAndMaybeSwitch(forceCheck = false)
+            }
+            currentDelegate().onForegroundResume()
+        }
+    }
+
     override fun submitPairingCode(code: String) {
         currentDelegate().submitPairingCode(code)
     }

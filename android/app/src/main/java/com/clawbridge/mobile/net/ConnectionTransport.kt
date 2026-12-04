@@ -176,6 +176,9 @@ interface ConnectionTransport {
     fun reconnectNow()
     fun sendPingNow()
     fun pulseFromDoze()
+    fun onForegroundResume() {
+        pulseFromDoze()
+    }
     fun submitPairingCode(code: String)
     fun unpairAndReset()
     fun sendEnvelope(

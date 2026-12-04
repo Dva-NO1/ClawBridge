@@ -126,7 +126,74 @@ class LanTransport(
     @Volatile private var activeSocket: WebSocket? = null
     @Volatile private var currentEndpoint: DiscoveredBridgeEndpoint? = null
     @Volatile private var lastRxAtMs: Long = 0L
+    @Volatile private var lastConnectAttemptStartMs: Long = 0L
+    @Volatile private var retryTrigger = CompletableDeferred<Unit>()
+    @Volatile private var cachedWifiNetHandle: Long = -1L
+    @Volatile private var cachedBoundWsClient: OkHttpClient? = null
+    @Volatile private var cachedBoundProbeClient: OkHttpClient? = null
+    @Volatile private var cachedBoundFastProbeClient: OkHttpClient? = null
     @Volatile private var running = false
+
+    private enum class SocketExitKind {
+        STOPPED,
+        SERVER_EXPLICIT_OFF,
+        AUTH_OR_RATE_REJECTED,
+        PAIRING_RETRY,
+        TRANSIENT_DROP,
+    }
+
+    private fun findLocalLanNetwork(): android.net.Network? {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+        runCatching {
+            val active = cm.activeNetwork
+            if (active != null) {
+                val caps = cm.getNetworkCapabilities(active)
+                if (caps != null &&
+                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+                ) {
+                    return active
+                }
+            }
+            @Suppress("DEPRECATION")
+            for (net in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(net) ?: continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                    return net
+                }
+            }
+        }
+        return null
+    }
+
+    private fun resolveLanClients(): Triple<OkHttpClient, OkHttpClient, OkHttpClient> {
+        val wifiNet = findLocalLanNetwork()
+        val sf = runCatching { wifiNet?.socketFactory }.getOrNull()
+        if (wifiNet == null || sf == null) {
+            return Triple(lanHttpClient, probeHttpClient, fastProbeHttpClient)
+        }
+        val handle = wifiNet.networkHandle
+        val wsC = cachedBoundWsClient
+        val prC = cachedBoundProbeClient
+        val fpC = cachedBoundFastProbeClient
+        if (cachedWifiNetHandle == handle && wsC != null && prC != null && fpC != null) {
+            return Triple(wsC, prC, fpC)
+        }
+        val builtWs = lanHttpClient.newBuilder().socketFactory(sf).build()
+        val builtPr = probeHttpClient.newBuilder().socketFactory(sf).build()
+        val builtFp = fastProbeHttpClient.newBuilder().socketFactory(sf).build()
+        cachedWifiNetHandle = handle
+        cachedBoundWsClient = builtWs
+        cachedBoundProbeClient = builtPr
+        cachedBoundFastProbeClient = builtFp
+        return Triple(builtWs, builtPr, builtFp)
+    }
+
+    private fun isDeviceInteractive(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isInteractive }.getOrDefault(true)
+    }
 
     private fun buildInitialState(): ConnectionUiState {
         val snap = lanCredentialStore.getSnapshot()
@@ -191,7 +258,23 @@ class LanTransport(
         val old = activeSocket
         activeSocket = null
         runCatching { old?.cancel() }
+        if (!retryTrigger.isCompleted) {
+            retryTrigger.complete(Unit)
+        }
         launchConnectAttempt(preferManualOnly = false, fastAutoProbe = false)
+    }
+
+    private fun wakeOrReconnectImmediate() {
+        if (!running) return
+        if (!retryTrigger.isCompleted) {
+            retryTrigger.complete(Unit)
+        }
+        val st = _uiState.value
+        val activeJob = workerJob?.isActive == true
+        val recentlyStarted = System.currentTimeMillis() - lastConnectAttemptStartMs < 1_200L
+        if (!activeJob || st.socketStatus == SocketStatus.ERROR || (!recentlyStarted && activeSocket == null)) {
+            reconnectNow()
+        }
     }
 
     fun connectWithManualHost(rawInput: String) {
@@ -222,7 +305,11 @@ class LanTransport(
     override fun pulseFromDoze() {
         if (!running) return
         val ws = activeSocket
-        if (ws == null) return
+        val st = _uiState.value
+        if (ws == null || st.socketStatus != SocketStatus.CONNECTED || (st.paired && !st.desktopOnline)) {
+            wakeOrReconnectImmediate()
+            return
+        }
         val beforeRx = lastRxAtMs
         if (!sendEnvelope("ping", buildJsonObject { })) {
             reconnectNow()
@@ -230,7 +317,29 @@ class LanTransport(
         }
         scope.launch {
             delay(4_000L)
-            if (running && lastRxAtMs <= beforeRx) {
+            if (running && activeSocket === ws && lastRxAtMs <= beforeRx) {
+                reconnectNow()
+            }
+        }
+    }
+
+    override fun onForegroundResume() {
+        if (!running) return
+        val ws = activeSocket
+        val st = _uiState.value
+        if (ws == null || st.socketStatus != SocketStatus.CONNECTED || (st.paired && !st.desktopOnline)) {
+            wakeOrReconnectImmediate()
+            return
+        }
+        // Verify socket isn't a half-open frozen zombie after returning from background
+        val beforeRx = lastRxAtMs
+        if (!sendEnvelope("ping", buildJsonObject { })) {
+            reconnectNow()
+            return
+        }
+        scope.launch {
+            delay(1_400L)
+            if (running && activeSocket === ws && lastRxAtMs <= beforeRx) {
                 reconnectNow()
             }
         }
@@ -309,13 +418,13 @@ class LanTransport(
 
     fun notifyNetworkChanged(forceReconnect: Boolean = false) {
         _uiState.update { it.copy(networkTypeLabel = detectNetworkLabel()) }
-        if (running && (forceReconnect || activeSocket == null)) {
+        if (running && (forceReconnect || activeSocket == null || _uiState.value.socketStatus != SocketStatus.CONNECTED)) {
             val old = activeSocket
             if (forceReconnect && old != null) {
                 activeSocket = null
                 runCatching { old.cancel() }
             }
-            launchConnectAttempt(preferManualOnly = false, fastAutoProbe = false)
+            wakeOrReconnectImmediate()
         }
     }
 
@@ -344,73 +453,140 @@ class LanTransport(
         )
     }
 
+    private suspend fun awaitInterruptibleBackoff(delayMs: Long) {
+        retryTrigger = CompletableDeferred()
+        val waitJob = scope.launch { delay(delayMs) }
+        kotlinx.coroutines.selects.select<Unit> {
+            waitJob.onJoin { }
+            retryTrigger.onAwait { waitJob.cancel() }
+        }
+    }
+
     private fun launchConnectAttempt(preferManualOnly: Boolean, fastAutoProbe: Boolean) {
         workerJob?.cancel()
         workerJob = scope.launch {
-            val deviceId = settingsStore.ensureDeviceId()
-            val snap = lanCredentialStore.getSnapshot()
-            val lanToken = lanCredentialStore.getLanToken()
+            var isAutoProbeCycle = fastAutoProbe
+            var consecutiveFailures = 0
+            var silentRecovery = false
 
-            _uiState.update {
-                it.copy(
-                    connectionMode = ConnectionMode.LAN,
-                    socketStatus = SocketStatus.CONNECTING,
-                    paired = lanToken.isNotBlank(),
-                    desktopOnline = false,
-                    lanKnownIp = snap.knownIp,
-                    lanManualHost = snap.manualHostOverride,
-                    lanPairedDeviceName = snap.bridgeDeviceName,
-                    lanDiscoveryFailed = false,
-                    lanServerOffSuspected = false,
-                    lastError = null,
-                    networkTypeLabel = detectNetworkLabel(),
-                    modeSwitchingHint = if (fastAutoProbe) {
-                        "检测到 Wi-Fi，正在主动尝试内网直连..."
-                    } else {
-                        "正在扫描并直连局域网电脑..."
-                    },
-                )
-            }
+            while (running) {
+                lastConnectAttemptStartMs = System.currentTimeMillis()
+                val deviceId = settingsStore.ensureDeviceId()
+                val snap = lanCredentialStore.getSnapshot()
+                val lanToken = lanCredentialStore.getLanToken()
 
-            // 1. Fast Path: Known IP (for paired devices) OR user-entered Manual Host Override
-            val fastCandidate: Pair<String, Int>? =
-                LanCredentialStore.parseHostAndPort(snap.manualHostOverride)
-                    ?: snap.knownIp.takeIf { it.isNotBlank() }?.let { it to snap.knownPort }
+                // Keep existing ERROR banner steady during quiet background 5s re-polls so UI never flickers;
+                // otherwise show smooth CONNECTING progress without false "PC LAN off" alarms.
+                val preserveErrorBannerDuringQuietRetry =
+                    consecutiveFailures >= 2 && _uiState.value.socketStatus == SocketStatus.ERROR && !preferManualOnly
 
-            if (fastCandidate != null) {
-                val (fastHost, fastPort) = fastCandidate
-                val probed = probeHealthz(fastHost, fastPort, fast = fastAutoProbe)
-                if (!running) return@launch
-                if (probed != null) {
-                    currentEndpoint = probed
-                    lanCredentialStore.updateKnownEndpoint(probed.host, probed.port)
-                    if (lanToken.isNotBlank()) {
-                        openAuthenticatedOrPairingSocket(
-                            endpoint = probed,
-                            deviceId = deviceId,
-                            lanToken = lanToken,
-                            pairCodeToSubmit = null
+                if (!preserveErrorBannerDuringQuietRetry) {
+                    _uiState.update {
+                        it.copy(
+                            connectionMode = ConnectionMode.LAN,
+                            socketStatus = SocketStatus.CONNECTING,
+                            paired = lanToken.isNotBlank(),
+                            desktopOnline = false,
+                            lanKnownIp = snap.knownIp,
+                            lanManualHost = snap.manualHostOverride,
+                            lanPairedDeviceName = snap.bridgeDeviceName,
+                            lanDiscoveryFailed = false,
+                            lanServerOffSuspected = false,
+                            lastError = null,
+                            networkTypeLabel = detectNetworkLabel(),
+                            modeSwitchingHint = when {
+                                silentRecovery -> "正在自动恢复内网直连..."
+                                isAutoProbeCycle -> "检测到 Wi-Fi，正在主动尝试内网直连..."
+                                else -> "正在扫描并直连局域网电脑..."
+                            },
                         )
-                        return@launch
-                    } else {
-                        // Unpaired: endpoint verified reachable! Show 6-digit pairing guide cleanly
+                    }
+                }
+
+                // 1. Fast Path: Known IP (for paired devices) OR user-entered Manual Host Override
+                val fastCandidate: Pair<String, Int>? =
+                    LanCredentialStore.parseHostAndPort(snap.manualHostOverride)
+                        ?: snap.knownIp.takeIf { it.isNotBlank() }?.let { it to snap.knownPort }
+
+                var targetEndpoint: DiscoveredBridgeEndpoint? = null
+                if (fastCandidate != null) {
+                    val (fastHost, fastPort) = fastCandidate
+                    val probed = probeHealthz(fastHost, fastPort, fast = isAutoProbeCycle || silentRecovery)
+                    if (!running) return@launch
+                    if (probed != null) {
+                        targetEndpoint = probed
+                    } else if (preferManualOnly) {
                         _uiState.update {
                             it.copy(
-                                socketStatus = SocketStatus.CONNECTED,
-                                paired = false,
+                                socketStatus = SocketStatus.ERROR,
                                 desktopOnline = false,
-                                lanConnectedHost = "${probed.host}:${probed.port}",
-                                lanKnownIp = probed.host,
-                                lanDiscoveredDeviceName = probed.deviceName,
-                                lanDiscoveryFailed = false,
-                                lanServerOffSuspected = false,
-                                lastError = null,
+                                lanDiscoveryFailed = true,
+                                lanServerOffSuspected = true,
                                 modeSwitchingHint = null,
+                                lastError = "无法连接到 $fastHost:$fastPort，请确认手机与电脑处于同一 Wi-Fi 且电脑端内网通道开启"
                             )
                         }
                         return@launch
                     }
-                } else if (preferManualOnly) {
+                }
+
+                // 2. UDP Broadcast Discovery if fastCandidate missed (e.g. PC DHCP IP changed)
+                if (targetEndpoint == null) {
+                    val maxRetries = if (isAutoProbeCycle || silentRecovery) 0 else DISCOVERY_MAX_RETRIES
+                    val udpTimeoutMs = if (isAutoProbeCycle) 2_000 else if (silentRecovery) 1_600 else DISCOVERY_TIMEOUT_MS
+                    for (attempt in 0..maxRetries) {
+                        if (!running) return@launch
+                        if (!preserveErrorBannerDuringQuietRetry) {
+                            _uiState.update {
+                                it.copy(
+                                    socketStatus = SocketStatus.CONNECTING,
+                                    modeSwitchingHint = when {
+                                        silentRecovery -> "正在重新发现局域网电脑..."
+                                        isAutoProbeCycle -> "检测到 Wi-Fi，正在局域网广播寻找电脑..."
+                                        attempt == 0 -> "正在局域网广播发现电脑 (UDP $discoveryUdpPort)..."
+                                        else -> "正在重试局域网发现 (${attempt}/$maxRetries)..."
+                                    }
+                                )
+                            }
+                        }
+                        targetEndpoint = discoverViaUdpOnce(udpTimeoutMs)
+                        if (targetEndpoint != null) break
+                    }
+                }
+
+                if (!running) return@launch
+
+                if (targetEndpoint == null) {
+                    // Initial automatic Wi-Fi probe on an outside Wi-Fi must exit immediately so RelaySocketClient can fall back to WAN!
+                    if (isAutoProbeCycle) {
+                        _uiState.update {
+                            it.copy(
+                                socketStatus = SocketStatus.ERROR,
+                                desktopOnline = false,
+                                lanDiscoveryFailed = true,
+                                lanServerOffSuspected = true,
+                                modeSwitchingHint = null,
+                                lastError = "未发现电脑，请确认同一 WiFi 或手动输入 IP（电脑端需开启「内网直连」模式）"
+                            )
+                        }
+                        return@launch
+                    }
+
+                    consecutiveFailures += 1
+                    val interactive = isDeviceInteractive()
+                    // Never surface false red ERROR while screen is off / frozen in background; wait quietly until resumed!
+                    if (!interactive) {
+                        awaitInterruptibleBackoff(6_000L)
+                        silentRecovery = true
+                        continue
+                    }
+
+                    // On first transient miss after thawing from background, do one silent 400ms retry before showing ERROR
+                    if (silentRecovery && consecutiveFailures <= 1) {
+                        awaitInterruptibleBackoff(400L)
+                        continue
+                    }
+
                     _uiState.update {
                         it.copy(
                             socketStatus = SocketStatus.ERROR,
@@ -418,101 +594,134 @@ class LanTransport(
                             lanDiscoveryFailed = true,
                             lanServerOffSuspected = true,
                             modeSwitchingHint = null,
-                            lastError = "无法连接到 $fastHost:$fastPort，请确认手机与电脑处于同一 Wi-Fi 且电脑端内网通道开启"
+                            lastError = "未发现电脑，请确认同一 WiFi 或手动输入 IP（电脑端需开启「内网直连」模式）"
+                        )
+                    }
+                    if (lanToken.isBlank()) {
+                        return@launch
+                    }
+                    // Paired LAN mode: quietly re-poll every 5s (or 0ms on foreground resume / manual tap) so it auto-heals!
+                    awaitInterruptibleBackoff(5_000L)
+                    silentRecovery = true
+                    continue
+                }
+
+                currentEndpoint = targetEndpoint
+                lanCredentialStore.updateKnownEndpoint(targetEndpoint.host, targetEndpoint.port)
+
+                if (lanToken.isBlank()) {
+                    // Unpaired: endpoint verified reachable! Display 6-digit LAN pairing guide cleanly.
+                    _uiState.update {
+                        it.copy(
+                            socketStatus = SocketStatus.CONNECTED,
+                            paired = false,
+                            desktopOnline = false,
+                            lanConnectedHost = "${targetEndpoint.host}:${targetEndpoint.port}",
+                            lanKnownIp = targetEndpoint.host,
+                            lanDiscoveredDeviceName = targetEndpoint.deviceName,
+                            lanDiscoveryFailed = false,
+                            lanServerOffSuspected = false,
+                            lastError = null,
+                            modeSwitchingHint = null,
                         )
                     }
                     return@launch
                 }
-            }
 
-            // 2. UDP Broadcast Discovery (fast 1-pass 2.0s for auto-Wi-Fi probe; 3s × up to 2 retries for manual)
-            val maxRetries = if (fastAutoProbe) 0 else DISCOVERY_MAX_RETRIES
-            val udpTimeoutMs = if (fastAutoProbe) 2_000 else DISCOVERY_TIMEOUT_MS
-            var discovered: DiscoveredBridgeEndpoint? = null
-            for (attempt in 0..maxRetries) {
+                val (exitKind, wasAuthenticated) = openAuthenticatedOrPairingSocket(
+                    endpoint = targetEndpoint,
+                    deviceId = deviceId,
+                    lanToken = lanToken,
+                    pairCodeToSubmit = null
+                )
                 if (!running) return@launch
-                _uiState.update {
-                    it.copy(
-                        socketStatus = SocketStatus.CONNECTING,
-                        modeSwitchingHint = if (fastAutoProbe) {
-                            "检测到 Wi-Fi，正在局域网广播寻找电脑..."
-                        } else if (attempt == 0) {
-                            "正在局域网广播发现电脑 (UDP $discoveryUdpPort)..."
+
+                when (exitKind) {
+                    SocketExitKind.STOPPED,
+                    SocketExitKind.SERVER_EXPLICIT_OFF,
+                    SocketExitKind.AUTH_OR_RATE_REJECTED,
+                    SocketExitKind.PAIRING_RETRY -> return@launch
+
+                    SocketExitKind.TRANSIENT_DROP -> {
+                        // Connection dropped (e.g. background HyperOS freeze / router idle reset).
+                        // Auto-reconnect silently without flashing false "PC LAN mode is OFF" error!
+                        isAutoProbeCycle = false
+                        silentRecovery = true
+                        if (wasAuthenticated) {
+                            consecutiveFailures = 0
                         } else {
-                            "正在重试局域网发现 (${attempt}/$maxRetries)..."
+                            consecutiveFailures += 1
                         }
-                    )
+                        val waitMs = when {
+                            !isDeviceInteractive() -> 4_000L
+                            consecutiveFailures == 0 -> 250L
+                            consecutiveFailures == 1 -> 700L
+                            else -> 2_500L
+                        }
+                        if (consecutiveFailures >= 3 && isDeviceInteractive()) {
+                            _uiState.update {
+                                it.copy(
+                                    socketStatus = SocketStatus.ERROR,
+                                    desktopOnline = false,
+                                    pairingBusy = false,
+                                    lanServerOffSuspected = true,
+                                    lanDiscoveryFailed = true,
+                                    modeSwitchingHint = null,
+                                    lastError = "无法直连电脑 (${targetEndpoint.host}:${targetEndpoint.port})：连接中断，正在后台重试..."
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(
+                                    socketStatus = SocketStatus.CONNECTING,
+                                    desktopOnline = false,
+                                    pairingBusy = false,
+                                    lanServerOffSuspected = false,
+                                    lanDiscoveryFailed = false,
+                                    lastError = null,
+                                    modeSwitchingHint = "正在自动重连内网电脑...",
+                                )
+                            }
+                        }
+                        awaitInterruptibleBackoff(waitMs)
+                    }
                 }
-                discovered = discoverViaUdpOnce(udpTimeoutMs)
-                if (discovered != null) break
             }
-
-            if (!running) return@launch
-
-            if (discovered == null) {
-                // Both known IP and UDP discovery failed -> Clear non-spinning ERROR state (P4.2 + P4.5 + P5.4)
-                _uiState.update {
-                    it.copy(
-                        socketStatus = SocketStatus.ERROR,
-                        desktopOnline = false,
-                        lanDiscoveryFailed = true,
-                        lanServerOffSuspected = true,
-                        modeSwitchingHint = null,
-                        lastError = "未发现电脑，请确认同一 WiFi 或手动输入 IP（电脑端需开启「内网直连」模式）"
-                    )
-                }
-                return@launch
-            }
-
-            currentEndpoint = discovered
-            lanCredentialStore.updateKnownEndpoint(discovered.host, discovered.port)
-
-            if (lanToken.isBlank()) {
-                // Discovered PC while unpaired -> Display 6-digit LAN pairing guide!
-                _uiState.update {
-                    it.copy(
-                        socketStatus = SocketStatus.CONNECTED,
-                        paired = false,
-                        desktopOnline = false,
-                        lanConnectedHost = "${discovered.host}:${discovered.port}",
-                        lanKnownIp = discovered.host,
-                        lanDiscoveredDeviceName = discovered.deviceName,
-                        lanDiscoveryFailed = false,
-                        lanServerOffSuspected = false,
-                        lastError = null,
-                        modeSwitchingHint = null,
-                    )
-                }
-                return@launch
-            }
-
-            openAuthenticatedOrPairingSocket(
-                endpoint = discovered,
-                deviceId = deviceId,
-                lanToken = lanToken,
-                pairCodeToSubmit = null
-            )
         }
     }
 
     private suspend fun probeHealthz(host: String, port: Int, fast: Boolean = false): DiscoveredBridgeEndpoint? = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder()
-                .url("http://$host:$port/healthz")
-                .get()
-                .build()
-            val client = if (fast) fastProbeHttpClient else probeHttpClient
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string() ?: return@use null
-                val obj = json.parseToJsonElement(body).jsonObject
-                val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
-                val enabled = obj["lanEnabled"]?.jsonPrimitive?.booleanOrNull ?: false
-                if (!ok || !enabled) return@use null
-                val name = obj["deviceName"]?.jsonPrimitive?.contentOrNull ?: ""
-                DiscoveredBridgeEndpoint(host = host, port = port, deviceName = name)
-            }
-        }.getOrNull()
+        // Thaw-grace retry: on Xiaomi HyperOS / MIUI, returning from background can throw an immediate (<150ms)
+        // UID firewall IOException while netd unfreezes the process. Retry fast-fails (<450ms) cleanly!
+        val thawDelays = if (fast) longArrayOf(0L, 250L, 550L) else longArrayOf(0L, 250L, 550L, 950L)
+        for (i in thawDelays.indices) {
+            if (!running) return@withContext null
+            if (thawDelays[i] > 0L) delay(thawDelays[i])
+            val t0 = System.currentTimeMillis()
+            val hit = runCatching {
+                val (_, boundProbe, boundFastProbe) = resolveLanClients()
+                val req = Request.Builder()
+                    .url("http://$host:$port/healthz")
+                    .get()
+                    .build()
+                val client = if (fast) boundFastProbe else boundProbe
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use null
+                    val body = resp.body?.string() ?: return@use null
+                    val obj = json.parseToJsonElement(body).jsonObject
+                    val ok = obj["ok"]?.jsonPrimitive?.booleanOrNull ?: false
+                    val enabled = obj["lanEnabled"]?.jsonPrimitive?.booleanOrNull ?: false
+                    if (!ok || !enabled) return@use null
+                    val name = obj["deviceName"]?.jsonPrimitive?.contentOrNull ?: ""
+                    DiscoveredBridgeEndpoint(host = host, port = port, deviceName = name)
+                }
+            }.getOrNull()
+            if (hit != null) return@withContext hit
+            val elapsed = System.currentTimeMillis() - t0
+            // If it timed out normally (>= 600ms) rather than failing instantaneously from OS background freeze, don't repeat
+            if (elapsed >= 600L) break
+        }
+        null
     }
 
     private suspend fun discoverViaUdpOnce(timeoutMs: Int): DiscoveredBridgeEndpoint? = withContext(Dispatchers.IO) {
@@ -530,6 +739,7 @@ class LanTransport(
                 broadcast = true
                 soTimeout = (timeoutMs / 2).coerceAtLeast(800)
             }
+            runCatching { findLocalLanNetwork()?.bindSocket(sock) }
             val payloadBytes = DISCOVER_MAGIC.toByteArray(Charsets.UTF_8)
             val targets = collectBroadcastTargets()
 
@@ -601,8 +811,9 @@ class LanTransport(
         deviceId: String,
         lanToken: String,
         pairCodeToSubmit: String?,
-    ) {
-        val closedGate = CompletableDeferred<Unit>()
+    ): Pair<SocketExitKind, Boolean> {
+        val closedGate = CompletableDeferred<SocketExitKind>()
+        val everAuthenticated = java.util.concurrent.atomic.AtomicBoolean(false)
         val wsUrl = "ws://${endpoint.host}:${endpoint.port}"
         val req = try {
             Request.Builder().url(wsUrl).build()
@@ -615,17 +826,18 @@ class LanTransport(
                     lastError = "内网直连地址无效: ${e.message}"
                 )
             }
-            return
+            return SocketExitKind.AUTH_OR_RATE_REJECTED to false
         }
 
         val listener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (!running) {
                     webSocket.close(1000, "stopped")
-                    if (!closedGate.isCompleted) closedGate.complete(Unit)
+                    if (!closedGate.isCompleted) closedGate.complete(SocketExitKind.STOPPED)
                     return
                 }
                 activeSocket = webSocket
+                lastRxAtMs = System.currentTimeMillis()
                 val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
                 if (!pairCodeToSubmit.isNullOrBlank()) {
@@ -653,7 +865,9 @@ class LanTransport(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 lastRxAtMs = System.currentTimeMillis()
                 acquireBriefWakeLock()
-                handleIncomingLanText(endpoint, text)
+                if (handleIncomingLanText(endpoint, text)) {
+                    everAuthenticated.set(true)
+                }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -665,7 +879,21 @@ class LanTransport(
                 pingJob?.cancel()
                 pingJob = null
 
-                if (running) {
+                val exitKind = if (!running || code == 1000) {
+                    if (!pairCodeToSubmit.isNullOrBlank() && !lanCredentialStore.getSnapshot().isPaired && running) {
+                        _uiState.update {
+                            it.copy(
+                                socketStatus = SocketStatus.CONNECTED,
+                                desktopOnline = false,
+                                pairingBusy = false,
+                                modeSwitchingHint = null,
+                            )
+                        }
+                        SocketExitKind.PAIRING_RETRY
+                    } else {
+                        SocketExitKind.STOPPED
+                    }
+                } else {
                     when (code) {
                         1001 -> {
                             // Desktop explicitly stopped LAN Direct server (`lan_server_stopped`) -> P5.4 immediate clear error!
@@ -680,6 +908,7 @@ class LanTransport(
                                     lastError = "电脑端已关闭内网直连模式，请在电脑端重新开启或切回外网模式"
                                 )
                             }
+                            SocketExitKind.SERVER_EXPLICIT_OFF
                         }
                         4029 -> {
                             _uiState.update {
@@ -691,6 +920,7 @@ class LanTransport(
                                     lastError = it.pairingError ?: it.lastError ?: "连续验证失败次数过多，该 IP 已被锁定 5 分钟"
                                 )
                             }
+                            SocketExitKind.AUTH_OR_RATE_REJECTED
                         }
                         4003, 4004 -> {
                             // Token rejected or desktop unpaired -> show pairing guide cleanly
@@ -705,6 +935,7 @@ class LanTransport(
                                     lastError = curErr
                                 )
                             }
+                            SocketExitKind.AUTH_OR_RATE_REJECTED
                         }
                         else -> {
                             // If pairing just failed with wrong code (< 5 attempts), keep socketStatus CONNECTED so user can re-enter code
@@ -717,29 +948,24 @@ class LanTransport(
                                         modeSwitchingHint = null,
                                     )
                                 }
+                                SocketExitKind.PAIRING_RETRY
                             } else {
-                                _uiState.update {
-                                    it.copy(
-                                        socketStatus = SocketStatus.ERROR,
-                                        desktopOnline = false,
-                                        pairingBusy = false,
-                                        lanServerOffSuspected = true,
-                                        modeSwitchingHint = null,
-                                        lastError = "内网直连已断开（请确认电脑端内网服务仍在运行）"
-                                    )
-                                }
+                                // Unexpected drop (e.g. code 4000 session replacement or 1006 background pong timeout) -> auto-reconnect!
+                                SocketExitKind.TRANSIENT_DROP
                             }
                         }
                     }
                 }
-                if (!closedGate.isCompleted) closedGate.complete(Unit)
+                if (!closedGate.isCompleted) closedGate.complete(exitKind)
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (activeSocket === webSocket) activeSocket = null
                 pingJob?.cancel()
                 pingJob = null
-                if (running) {
+                val exitKind = if (!running) {
+                    SocketExitKind.STOPPED
+                } else if (!pairCodeToSubmit.isNullOrBlank() && !lanCredentialStore.getSnapshot().isPaired) {
                     _uiState.update {
                         it.copy(
                             socketStatus = SocketStatus.ERROR,
@@ -751,13 +977,19 @@ class LanTransport(
                             lastError = "无法直连电脑 (${endpoint.host}:${endpoint.port})：${t.message ?: "连接失败"}。请确认电脑端已开启内网模式"
                         )
                     }
+                    SocketExitKind.PAIRING_RETRY
+                } else {
+                    // Paired connection dropped in background or mid-thaw -> let reconnect loop silently recover!
+                    SocketExitKind.TRANSIENT_DROP
                 }
-                if (!closedGate.isCompleted) closedGate.complete(Unit)
+                if (!closedGate.isCompleted) closedGate.complete(exitKind)
             }
         }
 
-        activeSocket = lanHttpClient.newWebSocket(req, listener)
-        closedGate.await()
+        val (boundWsClient, _, _) = resolveLanClients()
+        activeSocket = boundWsClient.newWebSocket(req, listener)
+        val outcome = closedGate.await()
+        return outcome to everAuthenticated.get()
     }
 
     private fun startPingLoop() {
@@ -772,8 +1004,8 @@ class LanTransport(
         }
     }
 
-    private fun handleIncomingLanText(endpoint: DiscoveredBridgeEndpoint, text: String) {
-        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
+    private fun handleIncomingLanText(endpoint: DiscoveredBridgeEndpoint, text: String): Boolean {
+        val obj = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return false
         val version = obj["v"]?.jsonPrimitive?.intOrNull
         val reqId = obj["reqId"]?.jsonPrimitive?.contentOrNull ?: UUID.randomUUID().toString()
         val ts = obj["ts"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
@@ -781,16 +1013,16 @@ class LanTransport(
         if (version != PROTOCOL_VERSION) {
             val msg = "协议版本不匹配：手机端 v=$PROTOCOL_VERSION，收到 v=${version ?: "null"}"
             _uiState.update { it.copy(protocolError = msg, lastError = msg) }
-            return
+            return false
         }
 
-        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return
+        val type = obj["type"]?.jsonPrimitive?.contentOrNull ?: return false
         val payload = (obj["payload"] as? JsonObject) ?: buildJsonObject { }
 
         when (type) {
             "auth.ack" -> {
                 val ok = payload["ok"]?.jsonPrimitive?.booleanOrNull ?: false
-                if (!ok) return
+                if (!ok) return false
                 val bridgeName = payload["bridgeDeviceName"]?.jsonPrimitive?.contentOrNull
                     ?: endpoint.deviceName.ifBlank { "ClawBridge-PC" }
                 lanCredentialStore.updateKnownEndpoint(endpoint.host, endpoint.port)
@@ -815,6 +1047,7 @@ class LanTransport(
                 }
                 startPingLoop()
                 reportClientModeToBridge()
+                return true
             }
 
             "auth.error" -> {
@@ -882,6 +1115,7 @@ class LanTransport(
                     }
                     startPingLoop()
                     reportClientModeToBridge()
+                    return true
                 } else {
                     val code = payload["code"]?.jsonPrimitive?.contentOrNull ?: ""
                     val errMsg = payload["message"]?.jsonPrimitive?.contentOrNull ?: "内网配对失败，请核对桌面端 6 位配对码"
@@ -937,6 +1171,7 @@ class LanTransport(
                 _incomingFrames.tryEmit(RelayFrame(type, reqId, ts, payload))
             }
         }
+        return false
     }
 
     private fun acquireBriefWakeLock() {

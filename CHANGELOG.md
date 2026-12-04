@@ -4,6 +4,17 @@ All notable changes and bug fixes to **ClawBridge** are documented in this file.
 
 ---
 
+## [v2.2.2] - 2026-12-04
+
+### Fixed (问题修复)
+- **彻底修复已连接状态下将 App 划到后台再切回时偶发“电脑端未开启内网模式 / 连接失败”假断线需手动重连的问题**：
+  - **内网 `LanTransport` 升级为常驻无感自愈循环**：消除与外网 `RelayTransport` 的行为不对称——当手机在后台被国产系统（如小米 HyperOS / MIUI Millet 冻结器）挂起导致连接中断时，不再误挂红字报错退出，而是保持静默重连待命，消除“电脑未开启内网模式”误报。
+  - **`MainActivity.onResume` 切回前台 `0ms` 即刻唤醒与半开僵死连接探测**：回到前台瞬间主动校验底层连接并补偿解冻期系统防火墙延迟（`0ms / 250ms / 550ms` 快速自愈），无需手动点连接即可在百毫秒内无感恢复在线。
+  - **双卡 5G + Wi-Fi 同开强制绑定物理 Wi-Fi 网卡 `SocketFactory`**：当手机开启「WLAN + 5G 双网加速」或本地 VPN 时，强制将内网探测与 WebSocket 绑定至物理 `TRANSPORT_WIFI / ETHERNET` 网卡，防止流量误走移动数据网卡导致局域网 IP 连接失败。
+  - **桌面端 `LanServer` 放宽后台心跳容忍度**：心跳窗口调优至 `35s + 25s` 并启用系统级 TCP KeepAlive，避免短暂切出回消息即被踢断。
+
+---
+
 ## [v2.2.1] - 2026-12-03
 
 ### Fixed (问题修复)

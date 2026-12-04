@@ -16,7 +16,7 @@ ClawBridge 由三部分组成：**自建中继服务（`relay/`，仅外网跨�
 
 | 平台 | 安装包文件 | 说明 |
 | :--- | :--- | :--- |
-| **Android 手机端** | `ClawBridge-v2.2.1-android.apk` | 已签名 Release APK，内置 Wi-Fi / 5G·4G 智能随网切换与会话草稿持久化（Android 8.0+，支持旧版无缝覆盖升级） |
+| **Android 手机端** | `ClawBridge-v2.2.2-android.apk` | 已签名 Release APK，内置切后台防假断线秒连自愈、Wi-Fi / 5G·4G 智能随网切换与会话草稿持久化（Android 8.0+，支持旧版无缝覆盖升级） |
 | **Windows 电脑端** | `ClawBridge-v2.2.1-windows-setup.exe` | 一键图形安装程序，适配反重力 `2.35.2+` 原生 Hub 配额接口、双通道默认同开 `ClawBridgeDesktop.exe` 与完整运行依赖（需本机 Node.js ≥ 22） |
 | **校验文件** | `SHA256SUMS.txt` | 官方发布的 SHA-256 哈希校验清单 |
 

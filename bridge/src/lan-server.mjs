@@ -33,8 +33,8 @@ export const DISCOVER_MAGIC_PREFIX = 'CLAWBRIDGE_DISCOVER v1';
 
 const AUTH_TIMEOUT_MS = 10_000;
 const PAIR_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-const PING_INTERVAL_MS = 20_000;
-const PONG_TIMEOUT_MS = 8_000;
+const PING_INTERVAL_MS = 35_000;
+const PONG_TIMEOUT_MS = 25_000;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 const MAX_FAILURES_PER_IP = 5;
 const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 minutes
@@ -504,6 +504,10 @@ export class LanServer extends EventEmitter {
   }
 
   _handleIncomingConnection(ws, req) {
+    try {
+      req?.socket?.setKeepAlive?.(true, 30_000);
+      req?.socket?.setNoDelay?.(true);
+    } catch { /* ignore */ }
     const ip = normalizeClientIp(req?.socket?.remoteAddress);
     const lockRemMs = this._getIpLockRemainingMs(ip);
     if (lockRemMs > 0) {
@@ -557,6 +561,10 @@ export class LanServer extends EventEmitter {
     });
 
     ws.on('message', (data, isBinary) => {
+      if (ctx.pongTimer) {
+        clearTimeout(ctx.pongTimer);
+        ctx.pongTimer = null;
+      }
       if (isBinary) {
         try {
           ws.send(
