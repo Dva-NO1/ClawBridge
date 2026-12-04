@@ -207,7 +207,7 @@ public actor WANRelayTransport: ConnectionTransportProtocol {
         let now = nowMsProvider()
         switch ledger.registerSendAttempt(reqId: reqId, type: type, policy: policy, nowMs: now) {
         case .failure(let reason):
-            logger.warn("WANRelay", "Blocked duplicate outbound frame \(type)", meta: ["reqId": reqId, "reason": reason])
+            logger.warn("WANRelay", "Blocked duplicate outbound frame \(type)", meta: ["reqId": reqId, "reason": reason.message])
             return false
         case .success:
             break
@@ -230,8 +230,8 @@ public actor WANRelayTransport: ConnectionTransportProtocol {
     ) async -> SendEnvelopeOutcome {
         let now = nowMsProvider()
         if case .failure(let reason) = ledger.registerSendAttempt(reqId: reqId, type: type, policy: policy, nowMs: now) {
-            logger.warn("WANRelay", "Deduplicated outbound frame \(type)", meta: ["reqId": reqId, "reason": reason])
-            return .deduplicatedDrop(reqId: reqId, reason: reason)
+            logger.warn("WANRelay", "Deduplicated outbound frame \(type)", meta: ["reqId": reqId, "reason": reason.message])
+            return .deduplicatedDrop(reqId: reqId, reason: reason.message)
         }
 
         guard let sock = snapshotBox.currentSocket, sock.isRunning else {

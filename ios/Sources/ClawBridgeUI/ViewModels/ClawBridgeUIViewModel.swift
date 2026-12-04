@@ -900,7 +900,7 @@ public final class ClawBridgeUIViewModel: ObservableObject {
     public var onUpdateSectionColorHandler: (ThemeSectionKey, UInt32?) -> Void = { _, _ in }
     public var onResetModeColorsHandler: () -> Void = {}
 
-    public var onSaveOrChangePinHandler: (String?, String) -> Result<Void, String> = { _, _ in .success(()) }
+    public var onSaveOrChangePinHandler: (String?, String) -> Result<Void, ProtocolMessageError> = { _, _ in .success(()) }
     public var onSetBiometricUnlockHandler: (Bool) -> Bool = { _ in false }
     public var onUpdatePrefsHandler: (Bool?, Bool?, Bool?, Bool?, String?, String?) -> Void = { _, _, _, _, _, _ in }
     public var onRefreshLogsHandler: () -> Void = {}

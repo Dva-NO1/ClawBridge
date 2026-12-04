@@ -487,7 +487,7 @@ public struct SettingsAndThemeView: View {
                         newPinInput = ""
                         showTransientNotice("安全 PIN 已加密保存至 iOS Keychain（SHA-256）")
                     case .failure(let msg):
-                        showTransientNotice(msg, isError: true)
+                        showTransientNotice(msg.message, isError: true)
                     }
                 } label: {
                     Text(s.hasPin ? "修改 PIN" : "保存 PIN")

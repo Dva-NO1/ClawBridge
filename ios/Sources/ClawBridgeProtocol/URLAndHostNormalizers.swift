@@ -225,6 +225,27 @@ public enum ProjectNameValidationError: Error, Sendable, Equatable {
     }
 }
 
+/// Lightweight typed `Error` wrapping a human-readable message so `Result<T, ProtocolMessageError>`
+/// satisfies Swift's `Failure: Error` constraint cleanly without retroactive `String: Error` conformance.
+public struct ProtocolMessageError: Error, LocalizedError, Sendable, Equatable, Hashable, CustomStringConvertible, ExpressibleByStringLiteral, ExpressibleByStringInterpolation {
+    public let message: String
+
+    public init(_ message: String) {
+        self.message = message
+    }
+
+    public init(stringLiteral value: String) {
+        self.message = value
+    }
+
+    public init(stringInterpolation: DefaultStringInterpolation) {
+        self.message = String(stringInterpolation: stringInterpolation)
+    }
+
+    public var description: String { message }
+    public var errorDescription: String? { message }
+}
+
 public enum ProjectNameValidator {
     private static let windowsReservedNames: Set<String> = [
         "CON", "PRN", "AUX", "NUL",
@@ -260,8 +281,8 @@ public enum ProjectNameValidator {
         return .success(trimmed)
     }
 
-    /// Convenience String-error wrapper matching Phase 1 signature.
-    public static func sanitize(_ rawName: String) -> Result<String, String> {
-        validate(rawName).mapError(\.userMessage)
+    /// Convenience typed-message error wrapper matching Phase 1 signature.
+    public static func sanitize(_ rawName: String) -> Result<String, ProtocolMessageError> {
+        validate(rawName).mapError { ProtocolMessageError($0.userMessage) }
     }
 }

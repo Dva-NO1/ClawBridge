@@ -71,7 +71,7 @@ public final class OutboundRequestLedger: @unchecked Sendable {
         type: String,
         policy: OutboundIdempotencyPolicy,
         nowMs: Int64 = DeviceIdentityHelper.currentTimestampMs()
-    ) -> Result<Void, String> {
+    ) -> Result<Void, ProtocolMessageError> {
         guard case .nonReplayableMutation(let semanticKey) = policy else {
             return .success(())
         }
