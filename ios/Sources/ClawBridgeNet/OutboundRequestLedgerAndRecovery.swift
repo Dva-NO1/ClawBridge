@@ -199,10 +199,9 @@ public final class OutboundRequestLedger: @unchecked Sendable {
                         } else if activeUnexpiredKeys.contains(sem) {
                             // Still pending & unexpired on bridge -> unlock so user can explicitly approve/reject
                             entry.state = .failedError
-                        } else if (nowMs - entry.createdAtMs) >= uncertainTimeoutMs {
-                            entry.state = .expiredOrTimedOut
                         } else {
                             // Absent from bridge's pending list -> bridge already completed/resolved it!
+                            // Permanently lock as .acked regardless of elapsed crash duration to forbid duplicate execution.
                             entry.state = .acked
                         }
                         entry.updatedAtMs = nowMs

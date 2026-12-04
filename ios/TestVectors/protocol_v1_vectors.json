@@ -2211,21 +2211,21 @@
       "raw": "   ",
       "expectedNormalized": "wss://relay.example.com",
       "expectedIsIPv4": false,
-      "expectedIsConfigured": true,
+      "expectedIsConfigured": false,
       "expectedWanValid": true
     },
     {
       "id": "url_02_bare_domain_adds_wss_and_strips_slash",
-      "raw": "relay.example.com/",
-      "expectedNormalized": "wss://relay.example.com",
+      "raw": "relay.clawbridge.test/",
+      "expectedNormalized": "wss://relay.clawbridge.test",
       "expectedIsIPv4": false,
       "expectedIsConfigured": true,
       "expectedWanValid": true
     },
     {
       "id": "url_03_https_converts_to_wss",
-      "raw": "https://relay.example.com:8443/",
-      "expectedNormalized": "wss://relay.example.com:8443",
+      "raw": "https://relay.clawbridge.test:8443/",
+      "expectedNormalized": "wss://relay.clawbridge.test:8443",
       "expectedIsIPv4": false,
       "expectedIsConfigured": true,
       "expectedWanValid": true
@@ -2264,8 +2264,8 @@
     },
     {
       "id": "url_08_public_ws_blocked_by_security_policy",
-      "raw": "ws://relay.example.com",
-      "expectedNormalized": "ws://relay.example.com",
+      "raw": "ws://relay.clawbridge.test",
+      "expectedNormalized": "ws://relay.clawbridge.test",
       "expectedIsIPv4": false,
       "expectedIsConfigured": true,
       "expectedWanValid": false

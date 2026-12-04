@@ -141,6 +141,7 @@ public actor WANRelayTransport: ConnectionTransportProtocol {
 
     private var running = false
     private var pausedForBackground = false
+    private var skipNextBackoff = false
     private var reconnectLoopTask: Task<Void, Never>?
     private var pingLoopTask: Task<Void, Never>?
     private var backoffWakeContinuation: CheckedContinuation<Void, Never>?
@@ -295,6 +296,7 @@ public actor WANRelayTransport: ConnectionTransportProtocol {
     public func reconnectNow() async {
         guard running else { return }
         pausedForBackground = false
+        skipNextBackoff = true
         activeZombieProbe = nil
         let old = snapshotBox.currentSocket
         snapshotBox.bindActiveSocket(nil)
@@ -548,6 +550,12 @@ public actor WANRelayTransport: ConnectionTransportProtocol {
             if blockedBySecurityPolicy {
                 // Wait quietly until user updates Relay URL in Settings or manually triggers reconnect
                 _ = await waitInterruptibleBackoff(ms: Self.maxBackoffMs)
+                backoffMs = Self.initialBackoffMs
+                continue
+            }
+
+            if skipNextBackoff {
+                skipNextBackoff = false
                 backoffMs = Self.initialBackoffMs
                 continue
             }

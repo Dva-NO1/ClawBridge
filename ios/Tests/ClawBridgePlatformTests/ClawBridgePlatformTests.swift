@@ -269,7 +269,8 @@ final class ClawBridgePlatformTests: XCTestCase {
             poster: poster,
             enableBurstSpacingDelay: false,
             clockNowMs: { clockBox.now() },
-            dateProvider: { lateNight }
+            dateProvider: { lateNight },
+            calendar: cal
         )
 
         let firstDone = EventNotifyPayload(

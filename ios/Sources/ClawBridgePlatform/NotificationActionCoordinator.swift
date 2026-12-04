@@ -255,6 +255,7 @@ public actor NotificationActionCoordinator {
     private let lowRiskTimeoutSeconds: TimeInterval
     private let clockNowMs: @Sendable () -> Int64
     private let dateProvider: @Sendable () -> Date
+    private let calendar: Calendar
     private let enableBurstSpacingDelay: Bool
 
     private var lowRiskResponder: LowRiskApprovalBackgroundResponding?
@@ -276,7 +277,8 @@ public actor NotificationActionCoordinator {
         lowRiskTimeoutSeconds: TimeInterval = NotificationActionCoordinator.defaultLowRiskTimeoutSeconds,
         enableBurstSpacingDelay: Bool = true,
         clockNowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-        dateProvider: @escaping @Sendable () -> Date = { Date() }
+        dateProvider: @escaping @Sendable () -> Date = { Date() },
+        calendar: Calendar = .current
     ) {
         self.sharedContainer = extensionSafeContainer
         self.poster = poster
@@ -286,6 +288,7 @@ public actor NotificationActionCoordinator {
         self.enableBurstSpacingDelay = enableBurstSpacingDelay
         self.clockNowMs = clockNowMs
         self.dateProvider = dateProvider
+        self.calendar = calendar
     }
 
     @available(iOSApplicationExtension, unavailable)
@@ -297,7 +300,8 @@ public actor NotificationActionCoordinator {
         lowRiskTimeoutSeconds: TimeInterval = NotificationActionCoordinator.defaultLowRiskTimeoutSeconds,
         enableBurstSpacingDelay: Bool = true,
         clockNowMs: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
-        dateProvider: @escaping @Sendable () -> Date = { Date() }
+        dateProvider: @escaping @Sendable () -> Date = { Date() },
+        calendar: Calendar = .current
     ) {
         self.sharedContainer = sharedContainer
         self.poster = poster
@@ -307,6 +311,7 @@ public actor NotificationActionCoordinator {
         self.enableBurstSpacingDelay = enableBurstSpacingDelay
         self.clockNowMs = clockNowMs
         self.dateProvider = dateProvider
+        self.calendar = calendar
     }
 
     public func bindLowRiskResponder(_ responder: LowRiskApprovalBackgroundResponding) {
@@ -321,6 +326,7 @@ public actor NotificationActionCoordinator {
 
     public nonisolated func registerCategories() {
         #if canImport(UserNotifications)
+        guard Bundle.main.bundleURL.pathExtension.lowercased() == "app" else { return }
         // Low-Risk: "批准" runs in background (`options: []`) with `pinVerified: false`;
         // "拒绝(进App)" opens Main App (`.foreground`) per Spec 5.2 P3 & Android NotificationCenter.kt:284-285.
         let approveLowAction = UNNotificationAction(
@@ -469,7 +475,7 @@ public actor NotificationActionCoordinator {
             ? cleanTitle
             : payload.body
 
-        let isSilent = DNDWindowEvaluator.isInDndWindow(preferences: preferences, now: dateProvider())
+        let isSilent = DNDWindowEvaluator.isInDndWindow(preferences: preferences, now: dateProvider(), calendar: calendar)
         let isApproval = payload.category == NotifyCategory.approvalPending.rawValue
         let approvalId = payload.approvalId?.trimmingCharacters(in: .whitespacesAndNewlines)
 

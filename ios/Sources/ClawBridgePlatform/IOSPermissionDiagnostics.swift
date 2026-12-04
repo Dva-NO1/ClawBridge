@@ -339,9 +339,17 @@ public final class IOSPermissionDiagnostics: ObservableObject {
         )
     }
 
+    private static var hasHostAppBundle: Bool {
+        Bundle.main.bundleURL.pathExtension.lowercased() == "app"
+    }
+
     @discardableResult
     public func requestNotificationAuthorization() async -> Bool {
         #if canImport(UserNotifications)
+        guard Self.hasHostAppBundle else {
+            await refresh()
+            return false
+        }
         do {
             let granted = try await UNUserNotificationCenter.current().requestAuthorization(
                 options: [.alert, .sound, .badge]
@@ -363,6 +371,9 @@ public final class IOSPermissionDiagnostics: ObservableObject {
 
     private static func queryNotificationSettings() async -> (NotificationPermissionState, Bool, Bool) {
         #if canImport(UserNotifications)
+        guard hasHostAppBundle else {
+            return (.notDetermined, false, false)
+        }
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         let state: NotificationPermissionState
         switch settings.authorizationStatus {

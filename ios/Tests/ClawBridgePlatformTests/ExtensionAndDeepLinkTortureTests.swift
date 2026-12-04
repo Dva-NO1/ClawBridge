@@ -172,7 +172,8 @@ final class ExtensionAndDeepLinkTortureTests: XCTestCase {
             sharedContainer: container,
             poster: poster,
             enableBurstSpacingDelay: false,
-            dateProvider: { dateAt(day: 5, hour: 2, minute: 15) }
+            dateProvider: { dateAt(day: 5, hour: 2, minute: 15) },
+            calendar: cal
         )
 
         let highRiskDndPayload = EventNotifyPayload(

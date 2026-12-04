@@ -14,12 +14,14 @@ public enum ContextUsageSeverity: String, Codable, Sendable, Equatable {
 public enum MetricsFormatter {
     private static let posixLocale = Locale(identifier: "en_US_POSIX")
 
-    /// Formats TPS (`>= 100.0` -> `"142"`, `< 100.0` -> `"88.4"`).
+    /// Formats TPS (`>= 100.0` -> `"142"`, `< 100.0` -> `"88.4"`), using HALF_UP rounding to match Android `String.format`.
     public static func formatTpsValue(_ tps: Double) -> String {
         if tps >= 100.0 {
-            return String(format: "%.0f", locale: posixLocale, tps)
+            let rounded = Int(tps.rounded(.toNearestOrAwayFromZero))
+            return "\(rounded)"
         } else {
-            return String(format: "%.1f", locale: posixLocale, tps)
+            let scaled = (tps * 10.0).rounded(.toNearestOrAwayFromZero) / 10.0
+            return String(format: "%.1f", locale: posixLocale, scaled)
         }
     }
 
@@ -27,9 +29,11 @@ public enum MetricsFormatter {
     public static func formatCompactTokens(_ tokens: Int64) -> String {
         let v = max(0, tokens)
         if v >= 1_000_000 {
-            return String(format: "%.2fM", locale: posixLocale, Double(v) / 1_000_000.0)
+            let scaled = (Double(v) / 10_000.0).rounded(.toNearestOrAwayFromZero) / 100.0
+            return String(format: "%.2fM", locale: posixLocale, scaled)
         } else if v >= 1_000 {
-            return String(format: "%.1fk", locale: posixLocale, Double(v) / 1_000.0)
+            let scaled = (Double(v) / 100.0).rounded(.toNearestOrAwayFromZero) / 10.0
+            return String(format: "%.1fk", locale: posixLocale, scaled)
         } else {
             return "\(v)"
         }
@@ -39,9 +43,11 @@ public enum MetricsFormatter {
     public static func formatLatencyMs(_ ms: Int64) -> String {
         let v = max(0, ms)
         if v >= 10_000 {
-            return String(format: "%.1fs", locale: posixLocale, Double(v) / 1000.0)
+            let scaled = (Double(v) / 100.0).rounded(.toNearestOrAwayFromZero) / 10.0
+            return String(format: "%.1fs", locale: posixLocale, scaled)
         } else if v >= 1_000 {
-            return String(format: "%.2fs", locale: posixLocale, Double(v) / 1000.0)
+            let scaled = (Double(v) / 10.0).rounded(.toNearestOrAwayFromZero) / 100.0
+            return String(format: "%.2fs", locale: posixLocale, scaled)
         } else {
             return "\(v)ms"
         }
