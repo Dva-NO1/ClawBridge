@@ -309,12 +309,54 @@ export class NotificationEngine extends EventEmitter {
     });
   }
 
+  _pruneResolvedApprovalsIfNeeded() {
+    if (this.pendingApprovals.size <= 500) return;
+    const resolvedEntries = [...this.pendingApprovals.entries()]
+      .filter(([, v]) => v.resolved)
+      .sort((a, b) => (a[1].resolvedAt || a[1].createdAt || 0) - (b[1].resolvedAt || b[1].createdAt || 0));
+    while (this.pendingApprovals.size > 500 && resolvedEntries.length > 0) {
+      const [oldId] = resolvedEntries.shift();
+      this.pendingApprovals.delete(oldId);
+    }
+  }
+
   /**
    * Handle `approval.respond` from phone (low-risk quick notification action or in-app response).
-   * Enforces PIN verification for high-risk approvals on Bridge side (Spec Section 7).
+   * Enforces PIN verification for high-risk approvals on Bridge side (Spec Section 7)
+   * and strict idempotency across multiple phones (first responder wins; later responders receive
+   * `already_resolved` ack without re-executing the underlying command).
    */
-  async handleApprovalRespond({ approvalId, decision, pinVerified = false }, reqId) {
+  async handleApprovalRespond({ approvalId, decision, pinVerified = false }, reqId, responderPhoneId = null) {
     const entry = approvalId ? this.pendingApprovals.get(approvalId) : null;
+
+    if (entry && entry.resolved) {
+      logger.info(
+        'NotifyEngine',
+        `Ignored duplicate approval response for already-resolved id=${approvalId} (originalDecision=${entry.decision}, resolvedBy=${entry.resolvedByPhoneId || 'unknown'}, duplicateFrom=${responderPhoneId || 'unknown'})`
+      );
+      this.relay.sendEnvelope(
+        'approval.ack',
+        {
+          ok: false,
+          approvalId,
+          sessionId: entry.sessionId || '',
+          decision: entry.decision || decision,
+          executedVia: 'already_resolved',
+          code: 'already_resolved',
+          message: '该审批已被其他设备处理，未重复执行',
+        },
+        reqId,
+        responderPhoneId
+      );
+      this.relay.sendEnvelope(
+        'approval.list',
+        { approvals: this.getPendingApprovalsList() },
+        undefined,
+        responderPhoneId
+      );
+      return;
+    }
+
     if (entry && entry.riskLevel === 'high' && decision === 'approve' && !pinVerified) {
       logger.warn('NotifyEngine', `Blocked high-risk approval ${approvalId} without PIN verification!`);
       this.relay.sendEnvelope(
@@ -325,7 +367,8 @@ export class NotificationEngine extends EventEmitter {
           code: 'pin_required',
           message: '高风险操作必须在 App 内完成 PIN 校验后方可批准',
         },
-        reqId
+        reqId,
+        responderPhoneId
       );
       return;
     }
@@ -336,6 +379,9 @@ export class NotificationEngine extends EventEmitter {
     if (entry) {
       entry.resolved = true;
       entry.decision = decision;
+      entry.resolvedAt = Date.now();
+      entry.resolvedByPhoneId = responderPhoneId || '';
+      this._pruneResolvedApprovalsIfNeeded();
 
       if (entry.codexApprovalKey && this.codexClient) {
         const sent = this.codexClient.respondToApproval(entry.codexApprovalKey, approved);
@@ -349,7 +395,7 @@ export class NotificationEngine extends EventEmitter {
       }
     }
 
-    logger.info('NotifyEngine', `Executed approval response: id=${approvalId || 'unknown'} decision=${decision} via=${executedVia}`);
+    logger.info('NotifyEngine', `Executed approval response: id=${approvalId || 'unknown'} decision=${decision} via=${executedVia} by=${responderPhoneId || 'default'}`);
     this.relay.sendEnvelope(
       'approval.ack',
       {
@@ -359,7 +405,8 @@ export class NotificationEngine extends EventEmitter {
         decision,
         executedVia,
       },
-      reqId
+      reqId,
+      responderPhoneId
     );
     this.relay.sendEnvelope('approval.list', {
       approvals: this.getPendingApprovalsList(),

@@ -28,7 +28,10 @@ const HEARTBEAT_TIMEOUT_MS = 90_000;
 const AUTH_HELLO_TIMEOUT_MS = 10_000;
 const PAIR_CODE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const OFFLINE_NOTIFY_LIMIT = 200;
-const MAX_CONN_PER_MIN_PER_IP = 20;
+const MAX_CONN_PER_MIN_PER_IP = Math.max(
+  1,
+  parseInt(process.env.RELAY_MAX_CONN_PER_MIN_PER_IP || '20', 10) || 20
+);
 const MAX_PAIR_FAILURES_PER_IP = 8;
 const PAIR_LOCKOUT_MS = 10 * 60 * 1000;
 const MAX_UNPAIRED_BRIDGES = 10;
@@ -174,13 +177,68 @@ function checkRateLimit(ip) {
   return true;
 }
 
-function findPairByDevice(deviceId) {
+function findPairByPhone(phoneId) {
   for (const pair of Object.values(state.pairs)) {
-    if (pair.bridgeId === deviceId || pair.phoneId === deviceId) {
+    if (pair.phoneId === phoneId) {
       return pair;
     }
   }
   return null;
+}
+
+function findPairsByBridge(bridgeId) {
+  const result = [];
+  for (const pair of Object.values(state.pairs)) {
+    if (pair.bridgeId === bridgeId) {
+      result.push(pair);
+    }
+  }
+  return result;
+}
+
+function findPairByDevice(deviceId) {
+  for (const pair of Object.values(state.pairs)) {
+    if (pair.phoneId === deviceId || pair.bridgeId === deviceId) {
+      return pair;
+    }
+  }
+  return null;
+}
+
+function buildBridgePeersSnapshot(bridgeId) {
+  return findPairsByBridge(bridgeId).map((pair) => ({
+    pairId: pair.pairId,
+    phoneDeviceId: pair.phoneId,
+    deviceName: state.devices[pair.phoneId]?.name || '',
+    online: activeSockets.has(pair.phoneId),
+    pairedAt: pair.pairedAt || 0,
+  }));
+}
+
+function extractRouteTarget(msg) {
+  const r = msg && typeof msg._route === 'object' && msg._route !== null ? msg._route : null;
+  if (!r) return null;
+  const phoneId = typeof r.phoneId === 'string' ? r.phoneId.trim() : '';
+  const pairId = typeof r.pairId === 'string' ? r.pairId.trim() : '';
+  if (!phoneId && !pairId) return null;
+  return { phoneId, pairId };
+}
+
+function stripRouteFromEnvelope(msg) {
+  const clean = { ...msg };
+  delete clean._route;
+  return JSON.stringify(clean);
+}
+
+function attachRouteToEnvelope(msg, pair) {
+  const routed = {
+    ...msg,
+    _route: {
+      phoneId: pair.phoneId,
+      pairId: pair.pairId,
+    },
+  };
+  return JSON.stringify(routed);
 }
 
 function removePairsForDevice(deviceId) {
@@ -214,16 +272,36 @@ function sendRaw(ws, rawText) {
 }
 
 function notifyPeerPresence(deviceId, role, online) {
-  const pair = findPairByDevice(deviceId);
+  const now = Date.now();
+  if (role === 'bridge') {
+    const pairs = findPairsByBridge(deviceId);
+    for (const pair of pairs) {
+      const phoneCtx = activeSockets.get(pair.phoneId);
+      if (phoneCtx && phoneCtx.ws.readyState === WebSocket.OPEN) {
+        // Strict Protocol v1 frame for phone (zero extra route fields)
+        sendJson(phoneCtx.ws, 'presence', {
+          peer: 'bridge',
+          peerDeviceId: deviceId,
+          online,
+          ts: now,
+        });
+      }
+    }
+    return;
+  }
+
+  // role === 'phone': notify ONLY its paired bridge, explicitly identifying which phone
+  const pair = findPairByPhone(deviceId);
   if (!pair) return;
-  const peerId = role === 'bridge' ? pair.phoneId : pair.bridgeId;
-  const peerCtx = activeSockets.get(peerId);
-  if (peerCtx && peerCtx.ws.readyState === WebSocket.OPEN) {
-    sendJson(peerCtx.ws, 'presence', {
-      peer: role,
+  const bridgeCtx = activeSockets.get(pair.bridgeId);
+  if (bridgeCtx && bridgeCtx.ws.readyState === WebSocket.OPEN) {
+    sendJson(bridgeCtx.ws, 'presence', {
+      peer: 'phone',
       peerDeviceId: deviceId,
+      pairId: pair.pairId,
+      deviceName: state.devices[deviceId]?.name || '',
       online,
-      ts: Date.now(),
+      ts: now,
     });
   }
 }
@@ -363,13 +441,20 @@ wss.on('connection', (ws, _req, ip) => {
     const payload = msg.payload && typeof msg.payload === 'object' ? msg.payload : {};
 
     if (type === 'ping') {
-      const pair = ctx.deviceId ? findPairByDevice(ctx.deviceId) : null;
       let peerOnline = false;
-      if (pair && ctx.role) {
-        const peerId = ctx.role === 'bridge' ? pair.phoneId : pair.bridgeId;
-        peerOnline = activeSockets.has(peerId);
+      const pongPayload = { clientTs: msg.ts || Date.now(), serverTs: Date.now(), peerOnline: false };
+      if (ctx.deviceId && ctx.role === 'phone') {
+        const pair = findPairByPhone(ctx.deviceId);
+        peerOnline = Boolean(pair && activeSockets.has(pair.bridgeId));
+        pongPayload.peerOnline = peerOnline;
+      } else if (ctx.deviceId && ctx.role === 'bridge') {
+        const pairs = findPairsByBridge(ctx.deviceId);
+        const onlinePhoneIds = pairs.filter((p) => activeSockets.has(p.phoneId)).map((p) => p.phoneId);
+        peerOnline = onlinePhoneIds.length > 0;
+        pongPayload.peerOnline = peerOnline;
+        pongPayload.onlinePhoneIds = onlinePhoneIds;
       }
-      sendJson(ws, 'pong', { clientTs: msg.ts || Date.now(), serverTs: Date.now(), peerOnline }, reqId);
+      sendJson(ws, 'pong', pongPayload, reqId);
       return;
     }
 
@@ -395,7 +480,7 @@ wss.on('connection', (ws, _req, ip) => {
     }
 
     if (type === 'pair.unpair') {
-      handlePairUnpair(ctx, reqId);
+      handlePairUnpair(ctx, payload, reqId);
       return;
     }
 
@@ -409,8 +494,8 @@ wss.on('connection', (ws, _req, ip) => {
       return;
     }
 
-    // Strict pair-only forwarding
-    handleForward(ctx, type, reqId, rawText);
+    // Strict pair-only forwarding (multi-phone aware on relay <-> bridge leg)
+    handleForward(ctx, type, reqId, msg, rawText);
   });
 
   ws.on('close', () => {
@@ -497,38 +582,48 @@ function handleHello(ctx, payload, reqId) {
     bindActiveSocket(ctx);
     scheduleSave();
 
-    const pair = findPairByDevice(deviceId);
-    const peerOnline = pair ? activeSockets.has(pair.phoneId) : false;
+    const pairs = findPairsByBridge(deviceId);
+    const peers = buildBridgePeersSnapshot(deviceId);
+    const primaryPeer = peers.find((p) => p.online) || peers[0] || null;
+    const peerOnline = peers.some((p) => p.online);
 
     const ackPayload = {
       role: 'bridge',
       deviceId,
-      paired: Boolean(pair),
-      pairId: pair?.pairId || null,
-      peerDeviceId: pair?.phoneId || null,
+      paired: pairs.length > 0,
+      pairId: primaryPeer?.pairId || null,
+      peerDeviceId: primaryPeer?.phoneDeviceId || null,
       peerOnline,
+      peers,
     };
     if (issuedToken) {
       ackPayload.issuedToken = issuedToken;
     }
 
     sendJson(ctx.ws, 'hello.ack', ackPayload, reqId);
-    log('INFO', 'Bridge online', { deviceId, paired: Boolean(pair), peerOnline });
+    log('INFO', 'Bridge online', { deviceId, pairedCount: pairs.length, peerOnline });
 
-    if (pair) {
+    if (pairs.length > 0) {
+      // Notify ALL paired phones that this bridge is online
       notifyPeerPresence(deviceId, 'bridge', true);
-      sendJson(ctx.ws, 'presence', {
-        peer: 'phone',
-        peerDeviceId: pair.phoneId,
-        online: peerOnline,
-        ts: Date.now(),
-      });
+      // Report each paired phone's current online state to this bridge
+      const now = Date.now();
+      for (const peer of peers) {
+        sendJson(ctx.ws, 'presence', {
+          peer: 'phone',
+          peerDeviceId: peer.phoneDeviceId,
+          pairId: peer.pairId,
+          deviceName: peer.deviceName,
+          online: peer.online,
+          ts: now,
+        });
+      }
     }
     return;
   }
 
   // role === 'phone'
-  const pair = findPairByDevice(deviceId);
+  const pair = findPairByPhone(deviceId);
   const incomingHash = deviceToken ? sha256Hex(deviceToken) : '';
   const validPairedPhone =
     stored &&
@@ -680,14 +775,22 @@ function handlePairRequest(ctx, payload, reqId) {
   const bridgeId = entry.bridgeId;
   const phoneId = ctx.deviceId;
 
-  // Displace any existing pair involving either bridgeId or phoneId
+  // Capture any previous socket for THIS phoneId before rebinding, so displacing self never triggers
+  // a spurious offline presence event for the newly paired connection.
+  const prevSamePhoneCtx = activeSockets.get(phoneId);
+
+  // Displace ONLY existing pair(s) belonging to the SAME phoneId!
+  // Multiple distinct phones may remain simultaneously paired to the same bridgeId without displacement.
   for (const [oldPairId, oldPair] of Object.entries(state.pairs)) {
-    if (oldPair.bridgeId === bridgeId || oldPair.phoneId === phoneId) {
-      if (oldPair.phoneId !== phoneId) {
-        const oldPhoneCtx = activeSockets.get(oldPair.phoneId);
-        if (oldPhoneCtx) {
-          sendJson(oldPhoneCtx.ws, 'pair.unpaired', { reason: 'replaced_by_new_pair' });
-          oldPhoneCtx.ws.close(4004, 'unpaired');
+    if (oldPair.phoneId === phoneId) {
+      if (oldPair.bridgeId !== bridgeId) {
+        const oldBridgeCtx = activeSockets.get(oldPair.bridgeId);
+        if (oldBridgeCtx && oldBridgeCtx.ws.readyState === WebSocket.OPEN) {
+          sendJson(oldBridgeCtx.ws, 'pair.unpaired', {
+            reason: 'phone_repaired_elsewhere',
+            phoneDeviceId: phoneId,
+            pairId: oldPairId,
+          });
         }
       }
       delete state.pairs[oldPairId];
@@ -716,15 +819,28 @@ function handlePairRequest(ctx, payload, reqId) {
 
   ctx.authenticated = true;
   ctx.pendingPairOnly = false;
-  bindActiveSocket(ctx);
+  // Bind new socket FIRST so closing any older socket of the same phoneId won't remove ctx from activeSockets
+  activeSockets.set(phoneId, ctx);
+  if (prevSamePhoneCtx && prevSamePhoneCtx !== ctx) {
+    try {
+      sendJson(prevSamePhoneCtx.ws, 'pair.unpaired', { reason: 'replaced_by_new_pair' });
+      prevSamePhoneCtx.ws.close(4004, 'replaced_by_new_pair');
+    } catch { /* ignore */ }
+  }
   scheduleSave();
 
   const bridgeCtx = activeSockets.get(bridgeId);
   const bridgeOnline = Boolean(bridgeCtx && bridgeCtx.ws.readyState === WebSocket.OPEN);
 
-  log('INFO', 'Paired phone with bridge', { pairId, bridgeId, phoneId, bridgeOnline });
+  log('INFO', 'Paired phone with bridge', {
+    pairId,
+    bridgeId,
+    phoneId,
+    bridgeOnline,
+    totalBridgePairs: findPairsByBridge(bridgeId).length,
+  });
 
-  // Reply to phone (includes phone's own issued deviceToken)
+  // Reply to phone (strict Protocol v1 payload, includes phone's own issued deviceToken)
   sendJson(
     ctx.ws,
     'pair.result',
@@ -755,6 +871,8 @@ function handlePairRequest(ctx, payload, reqId) {
     sendJson(bridgeCtx.ws, 'presence', {
       peer: 'phone',
       peerDeviceId: phoneId,
+      pairId,
+      deviceName,
       online: true,
       ts: Date.now(),
     });
@@ -768,45 +886,112 @@ function handlePairRequest(ctx, payload, reqId) {
   });
 }
 
-function handlePairUnpair(ctx, reqId) {
-  const pair = findPairByDevice(ctx.deviceId);
-  if (!pair) {
+function handlePairUnpair(ctx, payload, reqId) {
+  if (ctx.role === 'phone') {
+    const pair = findPairByPhone(ctx.deviceId);
+    if (!pair) {
+      sendJson(ctx.ws, 'pair.unpaired', { ok: true }, reqId);
+      return;
+    }
+    delete state.pairs[pair.pairId];
+    scheduleSave();
+
+    sendJson(ctx.ws, 'pair.unpaired', { ok: true }, reqId);
+    const bridgeCtx = activeSockets.get(pair.bridgeId);
+    if (bridgeCtx && bridgeCtx.ws.readyState === WebSocket.OPEN) {
+      sendJson(bridgeCtx.ws, 'pair.unpaired', {
+        reason: 'peer_unpaired',
+        phoneDeviceId: ctx.deviceId,
+        pairId: pair.pairId,
+      });
+    }
+    ctx.authenticated = false;
+    ctx.pendingPairOnly = true;
+    log('INFO', 'Phone pair removed by request', { phoneId: ctx.deviceId, pairId: pair.pairId });
+    return;
+  }
+
+  // ctx.role === 'bridge': support targeted unpair (phoneDeviceId / pairId) OR unpair all pairs for this bridge
+  const targetPhoneId = typeof payload?.phoneDeviceId === 'string' ? payload.phoneDeviceId.trim() : '';
+  const targetPairId = typeof payload?.pairId === 'string' ? payload.pairId.trim() : '';
+  const bridgePairs = findPairsByBridge(ctx.deviceId);
+  const toRemove =
+    targetPhoneId || targetPairId
+      ? bridgePairs.filter(
+          (p) => (targetPairId && p.pairId === targetPairId) || (targetPhoneId && p.phoneId === targetPhoneId)
+        )
+      : bridgePairs;
+
+  if (toRemove.length === 0) {
     sendJson(ctx.ws, 'pair.unpaired', { ok: true }, reqId);
     return;
   }
-  const peerId = ctx.role === 'bridge' ? pair.phoneId : pair.bridgeId;
-  removePairsForDevice(ctx.deviceId);
-  scheduleSave();
 
-  sendJson(ctx.ws, 'pair.unpaired', { ok: true }, reqId);
-  const peerCtx = activeSockets.get(peerId);
-  if (peerCtx) {
-    sendJson(peerCtx.ws, 'pair.unpaired', { reason: 'peer_unpaired' });
-    if (peerCtx.role === 'phone') {
-      peerCtx.authenticated = false;
-      peerCtx.pendingPairOnly = true;
+  for (const pair of toRemove) {
+    delete state.pairs[pair.pairId];
+    const phoneCtx = activeSockets.get(pair.phoneId);
+    if (phoneCtx) {
+      sendJson(phoneCtx.ws, 'pair.unpaired', { reason: 'peer_unpaired' });
+      phoneCtx.authenticated = false;
+      phoneCtx.pendingPairOnly = true;
     }
   }
-  if (ctx.role === 'phone') {
-    ctx.authenticated = false;
-    ctx.pendingPairOnly = true;
-  }
-  log('INFO', 'Pair removed by request', { byRole: ctx.role, deviceId: ctx.deviceId });
+  scheduleSave();
+
+  sendJson(
+    ctx.ws,
+    'pair.unpaired',
+    {
+      ok: true,
+      removedPhoneIds: toRemove.map((p) => p.phoneId),
+      remainingCount: findPairsByBridge(ctx.deviceId).length,
+    },
+    reqId
+  );
+  log('INFO', 'Bridge removed pair(s) by request', {
+    bridgeId: ctx.deviceId,
+    removedCount: toRemove.length,
+  });
 }
 
-function handleForward(ctx, type, reqId, rawText) {
-  const pair = findPairByDevice(ctx.deviceId);
-  if (!pair) {
-    sendJson(ctx.ws, 'protocol.error', { code: 'not_paired', message: 'Device is not bound to an active pair' }, reqId);
-    return;
+function deliverBridgeFrameToPair(pair, type, cleanRawText) {
+  const phoneCtx = activeSockets.get(pair.phoneId);
+  const phoneOnline = Boolean(phoneCtx && phoneCtx.ws.readyState === WebSocket.OPEN);
+
+  if (phoneOnline) {
+    sendRaw(phoneCtx.ws, cleanRawText);
+    return true;
   }
 
-  const peerId = ctx.role === 'bridge' ? pair.phoneId : pair.bridgeId;
-  const peerCtx = activeSockets.get(peerId);
-  const peerOnline = Boolean(peerCtx && peerCtx.ws.readyState === WebSocket.OPEN);
+  // Spec 3.1: bridge online & target phone offline -> buffer `event.notify` FIFO up to 200 in THAT pair's queue
+  if (type === 'event.notify') {
+    if (!Array.isArray(pair.offlineQueue)) pair.offlineQueue = [];
+    if (pair.offlineQueue.length >= OFFLINE_NOTIFY_LIMIT) {
+      pair.offlineQueue.shift();
+    }
+    pair.offlineQueue.push(cleanRawText);
+    scheduleSave();
+    log('INFO', 'Buffered offline event.notify', {
+      pairId: pair.pairId,
+      phoneId: pair.phoneId,
+      queued: pair.offlineQueue.length,
+    });
+    return true;
+  }
+  return false;
+}
 
+function handleForward(ctx, type, reqId, msg, _rawText) {
   if (ctx.role === 'phone') {
-    if (!peerOnline) {
+    const pair = findPairByPhone(ctx.deviceId);
+    if (!pair) {
+      sendJson(ctx.ws, 'protocol.error', { code: 'not_paired', message: 'Device is not bound to an active pair' }, reqId);
+      return;
+    }
+
+    const bridgeCtx = activeSockets.get(pair.bridgeId);
+    const bridgeOnline = Boolean(bridgeCtx && bridgeCtx.ws.readyState === WebSocket.OPEN);
+    if (!bridgeOnline) {
       // Spec 3.1: when bridge is offline, phone requests immediately get `desktop_offline`
       sendJson(
         ctx.ws,
@@ -820,29 +1005,79 @@ function handleForward(ctx, type, reqId, rawText) {
       );
       return;
     }
-    sendRaw(peerCtx.ws, rawText);
+
+    // Annotate source phone on the relay -> bridge leg ONLY (overwriting any spoofed `_route`)
+    sendRaw(bridgeCtx.ws, attachRouteToEnvelope(msg, pair));
     return;
   }
 
   // ctx.role === 'bridge'
-  if (peerOnline) {
-    sendRaw(peerCtx.ws, rawText);
+  const bridgePairs = findPairsByBridge(ctx.deviceId);
+  if (bridgePairs.length === 0) {
+    sendJson(ctx.ws, 'protocol.error', { code: 'not_paired', message: 'Device is not bound to an active pair' }, reqId);
     return;
   }
 
-  // Spec 3.1: bridge online & phone offline -> buffer `event.notify` FIFO up to 200
-  if (type === 'event.notify') {
-    if (!Array.isArray(pair.offlineQueue)) pair.offlineQueue = [];
-    if (pair.offlineQueue.length >= OFFLINE_NOTIFY_LIMIT) {
-      pair.offlineQueue.shift();
+  // Strip `_route` BEFORE sending to phone or persisting to pair.offlineQueue (phones NEVER see `_route`)
+  const cleanRaw = stripRouteFromEnvelope(msg);
+  const target = extractRouteTarget(msg);
+
+  if (target) {
+    let pair = null;
+    if (target.pairId) {
+      const candidate = state.pairs[target.pairId];
+      if (candidate && candidate.bridgeId === ctx.deviceId) {
+        if (!target.phoneId || candidate.phoneId === target.phoneId) {
+          pair = candidate;
+        }
+      }
     }
-    pair.offlineQueue.push(rawText);
-    scheduleSave();
-    log('INFO', 'Buffered offline event.notify', {
-      pairId: pair.pairId,
-      queued: pair.offlineQueue.length,
-    });
+    if (!pair && target.phoneId) {
+      pair = bridgePairs.find((p) => p.phoneId === target.phoneId) || null;
+    }
+    if (!pair) {
+      sendJson(
+        ctx.ws,
+        'protocol.error',
+        {
+          code: 'target_pair_not_found',
+          message: 'Target phoneId/pairId is not bound to this bridge',
+          targetPhoneId: target.phoneId || null,
+          targetPairId: target.pairId || null,
+        },
+        reqId
+      );
+      return;
+    }
+    deliverBridgeFrameToPair(pair, type, cleanRaw);
+    return;
   }
+
+  // Legacy / unannotated bridge frame fallback:
+  // 1) `event.notify` without `_route` fans out to all paired phones (each using its own offline queue if offline)
+  if (type === 'event.notify') {
+    for (const pair of bridgePairs) {
+      deliverBridgeFrameToPair(pair, type, cleanRaw);
+    }
+    return;
+  }
+
+  // 2) Single-pair bridge remains 100% backward compatible even without `_route`
+  if (bridgePairs.length === 1) {
+    deliverBridgeFrameToPair(bridgePairs[0], type, cleanRaw);
+    return;
+  }
+
+  // 3) Multi-pair bridge sending a non-notify frame without `_route`: fail explicitly rather than misrouting!
+  sendJson(
+    ctx.ws,
+    'protocol.error',
+    {
+      code: 'missing_target_phone',
+      message: 'Multiple phones are paired to this bridge; include _route { phoneId, pairId } to target a specific phone',
+    },
+    reqId
+  );
 }
 
 // ─── Periodic Heartbeat & Expiry Sweeper ─────────────────────────────────────

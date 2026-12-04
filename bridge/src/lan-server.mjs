@@ -130,25 +130,141 @@ export class LanServer extends EventEmitter {
     this.bindError = '';
     this.udpBindError = '';
 
-    // Pairing & Auth state (independent from WAN Relay!)
+    // Pairing & Auth state (independent from WAN Relay; supports multiple phones concurrently!)
     const savedPair = this.config._ephemeral ? null : readLanPairingInfo();
-    this.paired = Boolean(this.config.lanToken && (savedPair?.paired ?? true));
-    this.pairedPhoneId = savedPair?.phoneDeviceId || '';
-    this.pairedDeviceName = savedPair?.deviceName || (this.paired ? '已配对手机' : '');
+    // phoneId -> { phoneId, lanToken, deviceName, pairedAt }
+    this.pairedPeers = new Map();
+    if (this.config.lanPeers && typeof this.config.lanPeers === 'object') {
+      for (const [pid, rec] of Object.entries(this.config.lanPeers)) {
+        const cleanId = String(pid || '').trim();
+        const tok = String(rec?.lanToken || '').trim();
+        if (cleanId && tok) {
+          this.pairedPeers.set(cleanId, {
+            phoneId: cleanId,
+            lanToken: tok,
+            deviceName: String(rec?.deviceName || cleanId),
+            pairedAt: Number(rec?.pairedAt || Date.now()),
+          });
+        }
+      }
+    }
+    // Seamless upgrade from legacy single-phone `config.lanToken` + `lan-pairing.json`
+    if (this.config.lanToken && savedPair?.phoneDeviceId && !this.pairedPeers.has(savedPair.phoneDeviceId)) {
+      this.pairedPeers.set(savedPair.phoneDeviceId, {
+        phoneId: savedPair.phoneDeviceId,
+        lanToken: String(this.config.lanToken).trim(),
+        deviceName: savedPair.deviceName || '已配对手机',
+        pairedAt: Date.now(),
+      });
+    }
+
+    this.paired = this.pairedPeers.size > 0 || Boolean(this.config.lanToken && (savedPair?.paired ?? true));
+    this.pairedPhoneId = savedPair?.phoneDeviceId || [...this.pairedPeers.keys()][0] || '';
+    this.pairedDeviceName =
+      this.pairedPeers.size > 0
+        ? [...this.pairedPeers.values()].map((p) => p.deviceName || p.phoneId).join(', ')
+        : savedPair?.deviceName || (this.paired ? '已配对手机' : '');
     this.currentPairingCode = null;
     this.pairingExpiresAt = 0;
     this.pairRotateTimer = null;
 
-    // Active authenticated phone connection
-    this.activeClient = null; // { ws, ip, deviceId, deviceName, authenticated, pingTimer, pongTimer }
+    // Active authenticated phone connections: phoneId -> ctx
+    this.activeClients = new Map();
+    this.activeClient = null; // Latest active client reference (backwards compatibility)
     this.peerOnline = false;
     this.connectedClientIp = '';
     this.lastRttMs = null;
 
     // Brute-force protection: ip -> { count, lockedUntil }
     this.ipFailures = new Map();
-    // Short offline queue while LAN service is up
-    this.offlineNotifyQueue = [];
+    // Per-phone short offline queue while LAN service is up: phoneId -> Array<rawFrame>
+    this.offlineNotifyQueues = new Map();
+    this.offlineNotifyQueue = []; // legacy fallback queue when no phoneId is known yet
+  }
+
+  _recomputeAggregateState() {
+    this.paired = this.pairedPeers.size > 0 || Boolean(this.config.lanToken);
+    this.peerOnline = this.activeClients.size > 0;
+    const clients = [...this.activeClients.values()];
+    this.activeClient = clients.length > 0 ? clients[clients.length - 1] : null;
+    this.connectedClientIp = [...new Set(clients.map((c) => c.ip).filter(Boolean))].join(', ');
+    if (this.pairedPeers.size > 0) {
+      this.pairedPhoneId = [...this.pairedPeers.keys()][0];
+      this.pairedDeviceName = [...this.pairedPeers.values()]
+        .map((p) => p.deviceName || p.phoneId)
+        .join(', ');
+    } else if (!this.paired) {
+      this.pairedPhoneId = '';
+      this.pairedDeviceName = '';
+    }
+  }
+
+  _persistLanPeersConfig() {
+    const mapObj = {};
+    for (const [pid, rec] of this.pairedPeers.entries()) {
+      mapObj[pid] = {
+        lanToken: rec.lanToken,
+        deviceName: rec.deviceName,
+        pairedAt: rec.pairedAt,
+      };
+    }
+    this.config.lanPeers = mapObj;
+    if (this.pairedPeers.size === 0) {
+      this.config.lanToken = '';
+    }
+    if (!this.config._ephemeral) {
+      saveConfig(this.config);
+      writeLanPairingInfo({
+        code: this.currentPairingCode || null,
+        expiresAt: this.pairingExpiresAt || 0,
+        paired: this.paired,
+        phoneDeviceId: this.pairedPhoneId || null,
+        deviceName: this.pairedDeviceName || null,
+        peers: this.getPeersSnapshot().map(({ phoneId, deviceName, pairedAt }) => ({
+          phoneId,
+          deviceName,
+          pairedAt,
+        })),
+      });
+    }
+  }
+
+  getPeersSnapshot() {
+    const out = [];
+    for (const [pid, rec] of this.pairedPeers.entries()) {
+      const active = this.activeClients.get(pid);
+      out.push({
+        phoneId: pid,
+        deviceName: active?.deviceName || rec.deviceName || pid,
+        online: Boolean(active?.authenticated && active.ws?.readyState === WebSocket.OPEN),
+        ip: active?.ip || '',
+        pairedAt: rec.pairedAt || 0,
+      });
+    }
+    for (const [pid, active] of this.activeClients.entries()) {
+      if (!this.pairedPeers.has(pid)) {
+        out.push({
+          phoneId: pid,
+          deviceName: active.deviceName || pid,
+          online: Boolean(active.authenticated && active.ws?.readyState === WebSocket.OPEN),
+          ip: active.ip || '',
+          pairedAt: Date.now(),
+        });
+      }
+    }
+    return out;
+  }
+
+  isPhoneOnline(phoneId) {
+    const pid = String(phoneId || '').trim();
+    if (!pid) return false;
+    const c = this.activeClients.get(pid);
+    return Boolean(c?.authenticated && c.ws?.readyState === WebSocket.OPEN);
+  }
+
+  hasPairedPhone(phoneId) {
+    const pid = String(phoneId || '').trim();
+    return Boolean(pid && this.pairedPeers.has(pid));
   }
 
   get port() {
@@ -202,10 +318,11 @@ export class LanServer extends EventEmitter {
     this.currentPairingCode = null;
     this.pairingExpiresAt = 0;
 
-    if (this.activeClient) {
-      this._teardownClient(this.activeClient, 1001, 'lan_server_stopped');
-      this.activeClient = null;
+    for (const clientCtx of this.activeClients.values()) {
+      this._teardownClient(clientCtx, 1001, 'lan_server_stopped');
     }
+    this.activeClients.clear();
+    this.activeClient = null;
     this.peerOnline = false;
     this.connectedClientIp = '';
     this.lastRttMs = null;
@@ -259,19 +376,62 @@ export class LanServer extends EventEmitter {
     }
   }
 
-  sendEnvelope(type, payload = {}, reqId = crypto.randomUUID()) {
-    const raw = serializeEnvelope(type, payload, reqId);
-    if (this.activeClient?.authenticated && this.activeClient.ws?.readyState === WebSocket.OPEN) {
-      this.activeClient.ws.send(raw);
-      return true;
+  _enqueueOfflineNotifyForPhone(phoneId, raw) {
+    let q = this.offlineNotifyQueues.get(phoneId);
+    if (!q) {
+      q = [];
+      this.offlineNotifyQueues.set(phoneId, q);
     }
-    if (type === 'event.notify' && this.running && this.paired) {
-      this.offlineNotifyQueue.push(raw);
-      if (this.offlineNotifyQueue.length > OFFLINE_NOTIFY_CAP) {
-        this.offlineNotifyQueue.shift();
+    q.push(raw);
+    if (q.length > OFFLINE_NOTIFY_CAP) {
+      q.shift();
+    }
+  }
+
+  sendEnvelope(type, payload = {}, reqId = crypto.randomUUID(), targetPhoneId = null) {
+    const raw = serializeEnvelope(type, payload, reqId);
+    const pid = typeof targetPhoneId === 'string' ? targetPhoneId.trim() : '';
+
+    if (pid) {
+      const ctx = this.activeClients.get(pid);
+      if (ctx?.authenticated && ctx.ws?.readyState === WebSocket.OPEN) {
+        ctx.ws.send(raw);
+        return true;
+      }
+      if (type === 'event.notify' && this.running && this.pairedPeers.has(pid)) {
+        this._enqueueOfflineNotifyForPhone(pid, raw);
+        return true;
+      }
+      return false;
+    }
+
+    // Broadcast to all currently online LAN phones
+    let sentAny = false;
+    const deliveredIds = new Set();
+    for (const [clientId, ctx] of this.activeClients.entries()) {
+      if (ctx?.authenticated && ctx.ws?.readyState === WebSocket.OPEN) {
+        ctx.ws.send(raw);
+        deliveredIds.add(clientId);
+        sentAny = true;
       }
     }
-    return false;
+
+    // Buffer `event.notify` for any paired LAN phone that is currently offline
+    if (type === 'event.notify' && this.running && this.paired) {
+      if (this.pairedPeers.size > 0) {
+        for (const pairedId of this.pairedPeers.keys()) {
+          if (!deliveredIds.has(pairedId)) {
+            this._enqueueOfflineNotifyForPhone(pairedId, raw);
+          }
+        }
+      } else if (!sentAny) {
+        this.offlineNotifyQueue.push(raw);
+        if (this.offlineNotifyQueue.length > OFFLINE_NOTIFY_CAP) {
+          this.offlineNotifyQueue.shift();
+        }
+      }
+    }
+    return sentAny;
   }
 
   regeneratePairingCode({ forceUnpair = false } = {}) {
@@ -306,30 +466,68 @@ export class LanServer extends EventEmitter {
     return { code, expiresAt };
   }
 
-  unpairAndRequestNewCode() {
-    if (this.activeClient?.ws?.readyState === WebSocket.OPEN) {
-      try {
-        this.activeClient.ws.send(serializeEnvelope('pair.unpaired', { reason: 'desktop_unpaired' }));
-        this.activeClient.ws.close(4004, 'unpaired');
-      } catch { /* ignore */ }
+  unpairAndRequestNewCode(targetPhoneId = null) {
+    const pid = typeof targetPhoneId === 'string' ? targetPhoneId.trim() : '';
+    if (pid) {
+      const ctx = this.activeClients.get(pid);
+      if (ctx) {
+        this.activeClients.delete(pid);
+        this._clearClientTimers(ctx);
+        if (ctx.ws?.readyState === WebSocket.OPEN) {
+          try {
+            ctx.ws.send(serializeEnvelope('pair.unpaired', { reason: 'desktop_unpaired' }));
+            ctx.ws.close(4004, 'unpaired');
+          } catch { /* ignore */ }
+        }
+      }
+      this.pairedPeers.delete(pid);
+      this.offlineNotifyQueues.delete(pid);
+      this._recomputeAggregateState();
+      this._persistLanPeersConfig();
+      if (this.running && !this.paired) {
+        this.regeneratePairingCode({ forceUnpair: false });
+      }
+      this.emit('presence', { phoneId: pid, online: false, peerMode: '', unpaired: true });
+      this.emit('status.changed');
+      return true;
     }
-    this.activeClient = null;
-    this.peerOnline = false;
-    this.connectedClientIp = '';
+
+    const prevIds = [...new Set([...this.activeClients.keys(), ...this.pairedPeers.keys()])];
+    for (const ctx of this.activeClients.values()) {
+      this._clearClientTimers(ctx);
+      if (ctx.ws?.readyState === WebSocket.OPEN) {
+        try {
+          ctx.ws.send(serializeEnvelope('pair.unpaired', { reason: 'desktop_unpaired' }));
+          ctx.ws.close(4004, 'unpaired');
+        } catch { /* ignore */ }
+      }
+    }
+    this.activeClients.clear();
+    this.offlineNotifyQueues.clear();
+    this.offlineNotifyQueue = [];
     this._clearPairingCredentials();
+    this._recomputeAggregateState();
     if (this.running) {
       this.regeneratePairingCode({ forceUnpair: false });
     }
-    this.emit('presence', { online: false, peerMode: '' });
+    if (prevIds.length > 0) {
+      for (const id of prevIds) {
+        this.emit('presence', { phoneId: id, online: false, peerMode: '', unpaired: true });
+      }
+    } else {
+      this.emit('presence', { online: false, peerMode: '', unpaired: true });
+    }
     this.emit('status.changed');
     return true;
   }
 
   _clearPairingCredentials() {
+    this.pairedPeers.clear();
     this.paired = false;
     this.pairedPhoneId = '';
     this.pairedDeviceName = '';
     this.config.lanToken = '';
+    this.config.lanPeers = {};
     if (!this.config._ephemeral) {
       saveConfig(this.config);
       writeLanPairingInfo({
@@ -338,6 +536,7 @@ export class LanServer extends EventEmitter {
         paired: false,
         phoneDeviceId: null,
         deviceName: null,
+        peers: [],
       });
     }
   }
@@ -363,6 +562,10 @@ export class LanServer extends EventEmitter {
       if (this.running && !this.paired) {
         logger.info('LanPairing', 'LAN pairing code expired while unpaired; rotating fresh 6-digit code');
         this.regeneratePairingCode({ forceUnpair: false });
+      } else if (this.currentPairingCode && Date.now() >= this.pairingExpiresAt - 6_000) {
+        this.currentPairingCode = null;
+        this.pairingExpiresAt = 0;
+        this.emit('status.changed');
       }
     }, waitMs);
     this.pairRotateTimer.unref?.();
@@ -583,12 +786,16 @@ export class LanServer extends EventEmitter {
 
     ws.on('close', () => {
       this._clearClientTimers(ctx);
-      if (this.activeClient === ctx) {
-        this.activeClient = null;
-        this.peerOnline = false;
-        this.connectedClientIp = '';
-        logger.info('LanServer', `LAN phone disconnected (${ip})`);
-        this.emit('presence', { online: false, peerMode: '' });
+      if (ctx.deviceId && this.activeClients.get(ctx.deviceId) === ctx) {
+        this.activeClients.delete(ctx.deviceId);
+        this._recomputeAggregateState();
+        logger.info('LanServer', `LAN phone "${ctx.deviceName || ctx.deviceId}" disconnected (${ip})`);
+        this.emit('presence', {
+          phoneId: ctx.deviceId,
+          deviceName: ctx.deviceName || ctx.deviceId,
+          online: false,
+          peerMode: '',
+        });
         this.emit('status.changed');
       }
     });
@@ -681,11 +888,16 @@ export class LanServer extends EventEmitter {
     }
 
     if (type === 'pair.unpair') {
-      this.unpairAndRequestNewCode();
+      this.unpairAndRequestNewCode(ctx.deviceId || null);
       return;
     }
 
-    this.emit('message', envelope);
+    this.emit('message', {
+      ...envelope,
+      phoneId: ctx.deviceId,
+      deviceName: ctx.deviceName,
+      transport: 'lan',
+    });
   }
 
   _handleAuthFrame(ctx, payload, reqId) {
@@ -694,10 +906,15 @@ export class LanServer extends EventEmitter {
     const deviceName = String(payload?.deviceName || '').trim();
     const peerMode = String(payload?.mode || 'lan').trim().toLowerCase();
 
-    const expectedToken = String(this.config.lanToken || '').trim();
-    const idMatches = !this.pairedPhoneId || this.pairedPhoneId === deviceId;
+    const peerRecord = deviceId ? this.pairedPeers.get(deviceId) : null;
+    const legacyToken = String(this.config.lanToken || '').trim();
+    const matchedPerPhone = Boolean(peerRecord && safeEqualToken(providedToken, peerRecord.lanToken));
+    const matchedLegacy =
+      !matchedPerPhone &&
+      this.pairedPeers.size === 0 &&
+      Boolean(deviceId && legacyToken && safeEqualToken(providedToken, legacyToken));
 
-    if (!deviceId || !expectedToken || !safeEqualToken(providedToken, expectedToken) || !idMatches) {
+    if (!deviceId || (!matchedPerPhone && !matchedLegacy)) {
       const fail = this._recordIpFailure(ctx.ip);
       const msg = fail.locked
         ? `连续验证失败 ${MAX_FAILURES_PER_IP} 次，已锁定 5 分钟`
@@ -719,10 +936,24 @@ export class LanServer extends EventEmitter {
       return;
     }
 
+    const resolvedName = deviceName || peerRecord?.deviceName || this.pairedDeviceName || '已配对手机';
+    if (matchedLegacy) {
+      this.pairedPeers.set(deviceId, {
+        phoneId: deviceId,
+        lanToken: providedToken,
+        deviceName: resolvedName,
+        pairedAt: Date.now(),
+      });
+      this._persistLanPeersConfig();
+    } else if (deviceName && peerRecord && peerRecord.deviceName !== deviceName) {
+      peerRecord.deviceName = deviceName;
+      this._persistLanPeersConfig();
+    }
+
     this._clearIpFailures(ctx.ip);
     this._promoteAuthenticatedClient(ctx, {
       deviceId,
-      deviceName: deviceName || this.pairedDeviceName || '已配对手机',
+      deviceName: resolvedName,
       peerMode,
     });
 
@@ -740,10 +971,23 @@ export class LanServer extends EventEmitter {
       )
     );
 
-    logger.info('LanServer', `Authenticated LAN phone "${ctx.deviceName}" (${ctx.ip})`);
-    this._flushOfflineNotifications(ctx.ws);
-    this.emit('authenticated', { paired: true, peerOnline: true, peerMode });
-    this.emit('presence', { online: true, peerMode });
+    logger.info('LanServer', `Authenticated LAN phone "${ctx.deviceName}" (${ctx.ip}, active LAN phones: ${this.activeClients.size})`);
+    this._flushOfflineNotifications(ctx.deviceId, ctx.ws);
+    this.emit('authenticated', {
+      paired: true,
+      peerOnline: true,
+      peerMode,
+      phoneId: ctx.deviceId,
+      deviceName: ctx.deviceName,
+      ip: ctx.ip,
+    });
+    this.emit('presence', {
+      phoneId: ctx.deviceId,
+      deviceName: ctx.deviceName,
+      ip: ctx.ip,
+      online: true,
+      peerMode,
+    });
     this.emit('status.changed');
   }
 
@@ -785,32 +1029,24 @@ export class LanServer extends EventEmitter {
     this._clearIpFailures(ctx.ip);
     this._clearPairRotateTimer();
 
-    // Issue fresh independent 32-byte hex lanToken
+    // Issue fresh independent 32-byte hex lanToken for THIS phoneId (never displacing other LAN phones!)
     const issuedLanToken = crypto.randomBytes(32).toString('hex');
+    this.pairedPeers.set(phoneId, {
+      phoneId,
+      lanToken: issuedLanToken,
+      deviceName,
+      pairedAt: Date.now(),
+    });
     this.config.lanToken = issuedLanToken;
-    this.paired = true;
-    this.pairedPhoneId = phoneId;
-    this.pairedDeviceName = deviceName;
     this.currentPairingCode = null;
     this.pairingExpiresAt = 0;
-
-    if (!this.config._ephemeral) {
-      saveConfig(this.config);
-      writeLanPairingInfo({
-        code: null,
-        expiresAt: 0,
-        paired: true,
-        phoneDeviceId: phoneId,
-        deviceName,
-        pairedAt: new Date().toISOString(),
-      });
-    }
 
     this._promoteAuthenticatedClient(ctx, {
       deviceId: phoneId,
       deviceName,
       peerMode: 'lan',
     });
+    this._persistLanPeersConfig();
 
     ctx.ws.send(
       serializeEnvelope(
@@ -826,10 +1062,10 @@ export class LanServer extends EventEmitter {
       )
     );
 
-    logger.info('LanPairing', `Successfully paired LAN phone "${deviceName}" (${ctx.ip})`);
-    this._flushOfflineNotifications(ctx.ws);
-    this.emit('paired', { phoneDeviceId: phoneId, deviceName });
-    this.emit('presence', { online: true, peerMode: 'lan' });
+    logger.info('LanPairing', `Successfully paired LAN phone "${deviceName}" (${ctx.ip}, total LAN peers: ${this.pairedPeers.size})`);
+    this._flushOfflineNotifications(phoneId, ctx.ws);
+    this.emit('paired', { phoneDeviceId: phoneId, phoneId, deviceName, ip: ctx.ip });
+    this.emit('presence', { phoneId, deviceName, ip: ctx.ip, online: true, peerMode: 'lan' });
     this.emit('status.changed');
   }
 
@@ -838,18 +1074,19 @@ export class LanServer extends EventEmitter {
       clearTimeout(ctx.authTimer);
       ctx.authTimer = null;
     }
-    if (this.activeClient && this.activeClient !== ctx) {
-      this._teardownClient(this.activeClient, 4000, 'replaced_by_newer_session');
-    }
+    // Displace ONLY an older LAN socket belonging to the SAME phoneId; never kick other phones!
+    // Bind new ctx into activeClients FIRST so the old socket's close event never deletes the new ctx.
+    const prevSamePhone = this.activeClients.get(deviceId);
     ctx.authenticated = true;
     ctx.deviceId = deviceId;
     ctx.deviceName = deviceName;
     ctx.peerMode = peerMode || 'lan';
 
-    this.activeClient = ctx;
-    this.peerOnline = true;
-    this.connectedClientIp = ctx.ip;
-    this.pairedDeviceName = deviceName;
+    this.activeClients.set(deviceId, ctx);
+    if (prevSamePhone && prevSamePhone !== ctx) {
+      this._teardownClient(prevSamePhone, 4000, 'replaced_by_newer_session');
+    }
+    this._recomputeAggregateState();
     this._startClientHeartbeat(ctx);
   }
 
@@ -857,7 +1094,7 @@ export class LanServer extends EventEmitter {
     this._clearClientTimers(ctx);
     // Measure initial LAN RTT right after auth
     setTimeout(() => {
-      if (this.activeClient === ctx && ctx.ws.readyState === WebSocket.OPEN) {
+      if (this.activeClients.get(ctx.deviceId) === ctx && ctx.ws.readyState === WebSocket.OPEN) {
         try { ctx.ws.ping(Buffer.from(String(Date.now()))); } catch { /* ignore */ }
       }
     }, 250).unref?.();
@@ -878,12 +1115,22 @@ export class LanServer extends EventEmitter {
     ctx.pingTimer.unref?.();
   }
 
-  _flushOfflineNotifications(ws) {
-    if (!this.offlineNotifyQueue.length) return;
-    const queued = this.offlineNotifyQueue.splice(0);
-    for (const frame of queued) {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(frame);
+  _flushOfflineNotifications(phoneId, ws) {
+    const perPhoneQueue = phoneId ? this.offlineNotifyQueues.get(phoneId) : null;
+    if (Array.isArray(perPhoneQueue) && perPhoneQueue.length > 0) {
+      const queued = perPhoneQueue.splice(0);
+      for (const frame of queued) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(frame);
+        }
+      }
+    }
+    if (this.offlineNotifyQueue.length > 0) {
+      const legacy = this.offlineNotifyQueue.splice(0);
+      for (const frame of legacy) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(frame);
+        }
       }
     }
   }

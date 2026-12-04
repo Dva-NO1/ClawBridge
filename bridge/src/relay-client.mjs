@@ -49,6 +49,9 @@ export class RelayClient extends EventEmitter {
     this.paired = false;
     this.peerOnline = false;
     this.pairedDeviceName = this._loadSavedPairedName();
+    // Multi-phone peer table (key = phoneId):
+    // phoneId -> { phoneId, pairId, deviceName, online, pairedAt, lastSeenAt }
+    this.peers = new Map();
     this.lastRttMs = null;
     this.currentPairingCode = null;
     this.pairingExpiresAt = 0;
@@ -68,11 +71,63 @@ export class RelayClient extends EventEmitter {
     }
   }
 
+  _recomputePeerState() {
+    this.paired = this.peers.size > 0;
+    let anyOnline = false;
+    const names = [];
+    for (const p of this.peers.values()) {
+      if (p.online) anyOnline = true;
+      names.push(p.deviceName || p.phoneId);
+    }
+    this.peerOnline = anyOnline;
+    if (names.length > 0) {
+      this.pairedDeviceName = names.join(', ');
+    } else if (!this.paired) {
+      this.pairedDeviceName = '';
+    }
+  }
+
+  _markAllPeersOffline() {
+    for (const p of this.peers.values()) {
+      p.online = false;
+    }
+    this._recomputePeerState();
+  }
+
+  getPeersSnapshot() {
+    return [...this.peers.values()].map((p) => ({ ...p }));
+  }
+
+  isPhoneOnline(phoneId) {
+    const pid = String(phoneId || '').trim();
+    return Boolean(pid && this.peers.get(pid)?.online);
+  }
+
+  hasPairedPhone(phoneId) {
+    const pid = String(phoneId || '').trim();
+    return Boolean(pid && this.peers.has(pid));
+  }
+
+  getPairIdForPhone(phoneId) {
+    const pid = String(phoneId || '').trim();
+    return (pid && this.peers.get(pid)?.pairId) || '';
+  }
+
+  _getSinglePeerIdFallback() {
+    if (this.peers.size === 1) {
+      return this.peers.keys().next().value || '';
+    }
+    return '';
+  }
+
   _loadSavedPairedName() {
     try {
       const p = getPairingFilePath();
       if (fs.existsSync(p)) {
         const d = JSON.parse(fs.readFileSync(p, 'utf-8'));
+        if (Array.isArray(d?.peers) && d.peers.length > 0) {
+          return d.peers.map((x) => x.deviceName || x.phoneId).filter(Boolean).join(', ');
+        }
         if (d?.paired && d?.deviceName) return String(d.deviceName);
       }
     } catch { /* ignore */ }
@@ -104,7 +159,7 @@ export class RelayClient extends EventEmitter {
     }
     this.connected = false;
     this.authenticated = false;
-    this.peerOnline = false;
+    this._markAllPeersOffline();
   }
 
   resumeFromLanMode() {
@@ -145,7 +200,7 @@ export class RelayClient extends EventEmitter {
     }
     this.connected = false;
     this.authenticated = false;
-    this.peerOnline = false;
+    this._markAllPeersOffline();
     this._syncStatus();
     this.emit('disconnected', { code: 1000, reason: 'manual_disconnect' });
   }
@@ -166,7 +221,9 @@ export class RelayClient extends EventEmitter {
       this.config.deviceId = crypto.randomUUID();
       this.config.deviceToken = '';
       this.config.lastBoundRelayUrl = normalized;
+      this.peers.clear();
       this.paired = false;
+      this.peerOnline = false;
       this.pairedDeviceName = '';
       this.currentPairingCode = null;
     }
@@ -180,17 +237,26 @@ export class RelayClient extends EventEmitter {
     }
   }
 
-  unpairAndRequestNewCode() {
+  unpairAndRequestNewCode(targetPhoneId = null) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN && this.authenticated) {
-      this.sendEnvelope('pair.unpair', {});
-      this.paired = false;
-      this.peerOnline = false;
-      this.pairedDeviceName = '';
+      const pid = typeof targetPhoneId === 'string' ? targetPhoneId.trim() : '';
+      if (pid) {
+        this.sendEnvelope('pair.unpair', { phoneDeviceId: pid });
+        this.peers.delete(pid);
+        this._recomputePeerState();
+        this.emit('unpaired', { phoneId: pid, reason: 'bridge_unpaired' });
+      } else {
+        this.sendEnvelope('pair.unpair', {});
+        this.peers.clear();
+        this._recomputePeerState();
+        this.emit('unpaired', { phoneId: null, reason: 'bridge_unpaired' });
+      }
       setTimeout(() => {
         if (this.authenticated && !this.paired) {
           this.requestNewPairingCode();
         }
       }, 300);
+      this._syncStatus();
       return true;
     }
     return false;
@@ -250,11 +316,27 @@ export class RelayClient extends EventEmitter {
     return true;
   }
 
-  sendEnvelope(type, payload = {}, reqId = crypto.randomUUID()) {
+  sendEnvelope(type, payload = {}, reqId = crypto.randomUUID(), route = null) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return false;
     }
-    this.ws.send(serializeEnvelope(type, payload, reqId));
+    let normalizedRoute = null;
+    if (typeof route === 'string' && route.trim()) {
+      const pid = route.trim();
+      const pairId = this.peers.get(pid)?.pairId || '';
+      normalizedRoute = { phoneId: pid, ...(pairId ? { pairId } : {}) };
+    } else if (route && typeof route === 'object') {
+      const pid = typeof route.phoneId === 'string' ? route.phoneId.trim() : '';
+      const pairId =
+        (typeof route.pairId === 'string' ? route.pairId.trim() : '') || (pid ? this.peers.get(pid)?.pairId || '' : '');
+      if (pid || pairId) {
+        normalizedRoute = {
+          ...(pid ? { phoneId: pid } : {}),
+          ...(pairId ? { pairId } : {}),
+        };
+      }
+    }
+    this.ws.send(serializeEnvelope(type, payload, reqId, normalizedRoute));
     return true;
   }
 
@@ -332,7 +414,7 @@ export class RelayClient extends EventEmitter {
       this.ws = null;
       this.connected = false;
       this.authenticated = false;
-      this.peerOnline = false;
+      this._markAllPeersOffline();
       this._clearSocketTimers();
       this._syncStatus();
       this.emit('disconnected', { code, reason });
@@ -365,15 +447,26 @@ export class RelayClient extends EventEmitter {
       return;
     }
 
-    const { type, reqId, ts, payload } = parsed.envelope;
+    const { type, reqId, ts, payload, route } = parsed.envelope;
 
     if (type === 'pong') {
       this._clearPongDeadline();
       if (typeof payload.clientTs === 'number') {
         this.lastRttMs = Math.max(0, Date.now() - payload.clientTs);
       }
-      if (typeof payload.peerOnline === 'boolean') {
-        this.peerOnline = payload.peerOnline;
+      if (Array.isArray(payload.onlinePhoneIds)) {
+        const onlineSet = new Set(payload.onlinePhoneIds);
+        for (const [pid, p] of this.peers.entries()) {
+          p.online = onlineSet.has(pid);
+        }
+        this._recomputePeerState();
+      } else if (typeof payload.peerOnline === 'boolean') {
+        if (this.peers.size === 1) {
+          for (const p of this.peers.values()) p.online = payload.peerOnline;
+          this._recomputePeerState();
+        } else {
+          this.peerOnline = payload.peerOnline;
+        }
       }
       this._syncStatus();
       return;
@@ -381,8 +474,47 @@ export class RelayClient extends EventEmitter {
 
     if (type === 'hello.ack') {
       this.authenticated = true;
-      this.paired = Boolean(payload.paired);
-      this.peerOnline = Boolean(payload.peerOnline);
+
+      if (Array.isArray(payload.peers)) {
+        const nextPeers = new Map();
+        for (const p of payload.peers) {
+          const pid = String(p?.phoneDeviceId || p?.phoneId || '').trim();
+          if (!pid) continue;
+          const prev = this.peers.get(pid);
+          nextPeers.set(pid, {
+            phoneId: pid,
+            pairId: String(p?.pairId || prev?.pairId || ''),
+            deviceName: String(p?.deviceName || prev?.deviceName || pid),
+            online: Boolean(p?.online),
+            pairedAt: Number(p?.pairedAt || prev?.pairedAt || Date.now()),
+            lastSeenAt: p?.online ? Date.now() : prev?.lastSeenAt || 0,
+          });
+        }
+        this.peers = nextPeers;
+        this._recomputePeerState();
+      } else if (payload.paired && payload.peerDeviceId) {
+        // Backward compatibility with legacy single-pair relay
+        const pid = String(payload.peerDeviceId).trim();
+        const prev = this.peers.get(pid);
+        this.peers = new Map([
+          [
+            pid,
+            {
+              phoneId: pid,
+              pairId: String(payload.pairId || prev?.pairId || ''),
+              deviceName: prev?.deviceName || this.pairedDeviceName || pid,
+              online: Boolean(payload.peerOnline),
+              pairedAt: prev?.pairedAt || Date.now(),
+              lastSeenAt: payload.peerOnline ? Date.now() : prev?.lastSeenAt || 0,
+            },
+          ],
+        ]);
+        this._recomputePeerState();
+      } else {
+        this.peers.clear();
+        this.paired = Boolean(payload.paired);
+        this.peerOnline = Boolean(payload.peerOnline);
+      }
 
       if (typeof payload.issuedToken === 'string' && payload.issuedToken) {
         this.config.deviceToken = payload.issuedToken;
@@ -395,6 +527,7 @@ export class RelayClient extends EventEmitter {
 
       logger.info('RelayClient', 'Authenticated with relay', {
         paired: this.paired,
+        pairedCount: this.peers.size,
         peerOnline: this.peerOnline,
       });
 
@@ -406,7 +539,11 @@ export class RelayClient extends EventEmitter {
       }
 
       this._syncStatus();
-      this.emit('authenticated', { paired: this.paired, peerOnline: this.peerOnline });
+      this.emit('authenticated', {
+        paired: this.paired,
+        peerOnline: this.peerOnline,
+        peers: this.getPeersSnapshot(),
+      });
       return;
     }
 
@@ -433,7 +570,9 @@ export class RelayClient extends EventEmitter {
           expiresAt: payload.expiresAt,
           expiresAtIso: new Date(payload.expiresAt).toISOString(),
           relayUrl: this.config.relayUrl,
-          paired: false,
+          paired: this.paired,
+          deviceName: this.pairedDeviceName || null,
+          peers: this.getPeersSnapshot(),
         });
       }
       logger.info(
@@ -448,9 +587,20 @@ export class RelayClient extends EventEmitter {
 
     if (type === 'pair.result') {
       if (payload.success) {
+        const phoneId = String(payload.phoneDeviceId || payload.phoneId || '').trim();
+        const deviceName = payload.deviceName || phoneId || '已绑定手机';
+        if (phoneId) {
+          this.peers.set(phoneId, {
+            phoneId,
+            pairId: String(payload.pairId || ''),
+            deviceName,
+            online: payload.phoneOnline !== false,
+            pairedAt: Date.now(),
+            lastSeenAt: Date.now(),
+          });
+        }
+        this._recomputePeerState();
         this.paired = true;
-        this.peerOnline = true;
-        this.pairedDeviceName = payload.deviceName || payload.phoneDeviceId || '已绑定手机';
         this.currentPairingCode = null;
         this.pairingExpiresAt = 0;
         if (this.pairRenewTimer) {
@@ -462,33 +612,84 @@ export class RelayClient extends EventEmitter {
             code: null,
             paired: true,
             pairId: payload.pairId,
-            phoneDeviceId: payload.phoneDeviceId,
-            deviceName: payload.deviceName,
+            phoneDeviceId: phoneId,
+            deviceName,
             pairedAt: new Date().toISOString(),
             relayUrl: this.config.relayUrl,
+            peers: this.getPeersSnapshot(),
           });
         }
-        logger.info('Pairing', `Successfully paired with phone "${payload.deviceName || payload.phoneDeviceId}"!`);
+        logger.info('Pairing', `Successfully paired with phone "${deviceName}" (total WAN peers: ${this.peers.size})!`);
         this._syncStatus();
-        this.emit('paired', payload);
+        this.emit('paired', { ...payload, phoneId, deviceName });
       }
       return;
     }
 
     if (type === 'pair.unpaired') {
-      this.paired = false;
-      this.peerOnline = false;
-      logger.warn('Pairing', `Pair unbound (${payload.reason || 'unpaired'}); requesting fresh pairing code`);
-      this.requestNewPairingCode();
+      const targetPhoneId = String(payload.phoneDeviceId || payload.phoneId || '').trim();
+      const targetPairId = String(payload.pairId || '').trim();
+      if (targetPhoneId) {
+        this.peers.delete(targetPhoneId);
+      } else if (targetPairId) {
+        for (const [pid, p] of this.peers.entries()) {
+          if (p.pairId === targetPairId) this.peers.delete(pid);
+        }
+      } else if (Array.isArray(payload.removedPhoneIds)) {
+        for (const pid of payload.removedPhoneIds) this.peers.delete(pid);
+      } else if (!payload.ok) {
+        this.peers.clear();
+      }
+      this._recomputePeerState();
+      logger.warn(
+        'Pairing',
+        `Pair unbound (${payload.reason || 'unpaired'}, phoneId=${targetPhoneId || 'all'}, remaining=${this.peers.size})`
+      );
+      if (this.peers.size === 0) {
+        this.requestNewPairingCode();
+      }
       this._syncStatus();
+      this.emit('unpaired', {
+        phoneId: targetPhoneId || null,
+        pairId: targetPairId || null,
+        reason: payload.reason || 'unpaired',
+      });
       return;
     }
 
     if (type === 'presence') {
-      this.peerOnline = Boolean(payload.online);
-      logger.info('Presence', `Phone is now ${this.peerOnline ? 'ONLINE' : 'OFFLINE'}`);
+      const phoneId = String(payload.peerDeviceId || payload.phoneId || '').trim();
+      const isOnline = Boolean(payload.online);
+      let deviceName = String(payload.deviceName || '').trim();
+      let pairId = String(payload.pairId || '').trim();
+
+      if (phoneId) {
+        const prev = this.peers.get(phoneId);
+        deviceName = deviceName || prev?.deviceName || phoneId;
+        pairId = pairId || prev?.pairId || '';
+        this.peers.set(phoneId, {
+          phoneId,
+          pairId,
+          deviceName,
+          online: isOnline,
+          pairedAt: prev?.pairedAt || Date.now(),
+          lastSeenAt: Date.now(),
+        });
+        this._recomputePeerState();
+      } else {
+        this.peerOnline = isOnline;
+      }
+
+      logger.info('Presence', `Phone "${deviceName || phoneId || 'unknown'}" is now ${isOnline ? 'ONLINE' : 'OFFLINE'} (online WAN peers: ${[...this.peers.values()].filter((p) => p.online).length})`);
       this._syncStatus();
-      this.emit('presence', payload);
+      this.emit('presence', {
+        ...payload,
+        phoneId,
+        pairId,
+        deviceName,
+        online: isOnline,
+        anyPeerOnline: this.peerOnline,
+      });
       return;
     }
 
@@ -498,8 +699,36 @@ export class RelayClient extends EventEmitter {
       return;
     }
 
-    // Dispatch business messages (session.*, quota.*, chat.send, approval.*, quick.command)
-    this.emit('message', { type, reqId, ts, payload });
+    // Dispatch business messages with source phoneId / pairId context from Relay `_route`
+    const phoneId = route?.phoneId || this._getSinglePeerIdFallback();
+    const pairId = route?.pairId || (phoneId ? this.peers.get(phoneId)?.pairId || '' : '');
+    if (phoneId) {
+      const prev = this.peers.get(phoneId);
+      if (prev) {
+        prev.online = true;
+        prev.lastSeenAt = Date.now();
+        if (pairId && !prev.pairId) prev.pairId = pairId;
+      } else {
+        this.peers.set(phoneId, {
+          phoneId,
+          pairId,
+          deviceName: phoneId,
+          online: true,
+          pairedAt: Date.now(),
+          lastSeenAt: Date.now(),
+        });
+      }
+      this._recomputePeerState();
+    }
+    this.emit('message', {
+      type,
+      reqId,
+      ts,
+      payload,
+      phoneId,
+      pairId,
+      ...(route ? { route } : {}),
+    });
   }
 
   _startPingLoop() {
@@ -533,6 +762,11 @@ export class RelayClient extends EventEmitter {
       if (this.running && this.authenticated && !this.paired) {
         logger.info('Pairing', 'Previous pairing code expired while still unpaired; generating a fresh 6-digit code');
         this.requestNewPairingCode();
+      } else if (this.currentPairingCode && Date.now() >= this.pairingExpiresAt - 6_000) {
+        // Clear expired add-device code once TTL elapses when already paired
+        this.currentPairingCode = null;
+        this.pairingExpiresAt = 0;
+        this._syncStatus();
       }
     }, waitMs);
     this.pairRenewTimer.unref?.();

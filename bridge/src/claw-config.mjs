@@ -213,6 +213,7 @@ function defaultConfig() {
     lanEnabled: true,
     lanPort: 18791,
     lanToken: '',
+    lanPeers: {},
     lastConnectionMode: 'dual',
     projectsRootDir: getDefaultDesktopDir(),
     assistantSessionId: '',
@@ -257,6 +258,10 @@ export function loadConfig() {
   const parsedLanPort = Number(merged.lanPort);
   merged.lanPort = parsedLanPort > 0 && parsedLanPort <= 65535 ? parsedLanPort : 18791;
   merged.lanToken = typeof merged.lanToken === 'string' ? merged.lanToken.trim() : '';
+  merged.lanPeers =
+    merged.lanPeers && typeof merged.lanPeers === 'object' && !Array.isArray(merged.lanPeers)
+      ? merged.lanPeers
+      : {};
   merged.lastConnectionMode = String(merged.lastConnectionMode || 'dual').toLowerCase();
 
   // Spec 5.5: If relayUrl changed since last bound session, clear old token & rotate deviceId if needed for clean re-pair

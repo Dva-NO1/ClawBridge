@@ -217,10 +217,11 @@ async function main() {
     try {
       if (fs.existsSync(triggerFile)) {
         fs.unlinkSync(triggerFile);
-        logger.info('Main', 'Received re-pair trigger; requesting fresh 6-digit pairing code');
-        if (config.lanEnabled) {
+        logger.info('Main', 'Received re-pair trigger; requesting fresh 6-digit pairing code(s)');
+        if (config.lanEnabled && lanServer.running) {
           lanServer.regeneratePairingCode({ forceUnpair: false });
-        } else {
+        }
+        if (relayClient.authenticated) {
           relayClient.requestNewPairingCode();
         }
       }
@@ -276,8 +277,39 @@ export function attachBusinessProtocolRouter({
   sessionService,
   metricsService,
   notificationEngine,
+  sendAntigravityMessageFn = sendAntigravityMessage,
 }) {
   const relay = transport;
+
+  const replyToPhone = (phoneId, type, payload, reqId = crypto.randomUUID()) => {
+    const pid = typeof phoneId === 'string' ? phoneId.trim() : '';
+    if (pid && typeof relay.sendToPhone === 'function') {
+      return relay.sendToPhone(pid, type, payload, reqId);
+    }
+    return relay.sendEnvelope(type, payload, reqId, pid || null);
+  };
+
+  const broadcastToPhones = (type, payload, opts = undefined) => {
+    if (typeof relay.broadcastEnvelope === 'function') {
+      return relay.broadcastEnvelope(type, payload, undefined, opts);
+    }
+    return relay.sendEnvelope(type, payload);
+  };
+
+  // Per-session FIFO write serialization queue: `${source}:${sessionId}` -> Promise<void>
+  const sessionWriteQueues = new Map();
+  const enqueueSessionWrite = (source, sessionId, taskFn) => {
+    const key = `${source || 'antigravity'}:${sessionId || ''}`;
+    const prev = sessionWriteQueues.get(key) || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => taskFn());
+    const tail = next.finally(() => {
+      if (sessionWriteQueues.get(key) === tail) {
+        sessionWriteQueues.delete(key);
+      }
+    });
+    sessionWriteQueues.set(key, tail);
+    return next;
+  };
 
   const buildCombinedQuotaPayload = async ({ forceRefresh = false } = {}) => {
     const [agSnap, codexLimits] = await Promise.all([
@@ -290,10 +322,10 @@ export function attachBusinessProtocolRouter({
     };
   };
 
-  // Push live updates when phone is online
+  // Push live updates when at least one phone is online (fan-out)
   quotaService.on('updated', (snap) => {
     if (relay.peerOnline) {
-      relay.sendEnvelope('quota.data', {
+      broadcastToPhones('quota.data', {
         ...snap,
         codexOpenAi: codexClient.cachedRateLimits || null,
       });
@@ -302,7 +334,7 @@ export function attachBusinessProtocolRouter({
 
   codexClient.on('rateLimits.updated', () => {
     if (relay.peerOnline && quotaService.cached) {
-      relay.sendEnvelope('quota.data', {
+      broadcastToPhones('quota.data', {
         ...quotaService.cached,
         codexOpenAi: codexClient.cachedRateLimits || null,
       });
@@ -311,50 +343,86 @@ export function attachBusinessProtocolRouter({
 
   sessionService.on('sessions.changed', (listPayload) => {
     if (relay.peerOnline) {
-      relay.sendEnvelope('session.list', listPayload);
+      broadcastToPhones('session.list', listPayload);
     }
   });
 
-  sessionService.on('session.stream', (streamPayload) => {
-    if (relay.peerOnline) {
-      relay.sendEnvelope('session.stream', streamPayload);
+  sessionService.on('session.stream', (streamPayload, meta) => {
+    if (!relay.peerOnline) return;
+    const targetPhoneId = typeof meta?.phoneId === 'string' ? meta.phoneId.trim() : '';
+    if (targetPhoneId && targetPhoneId !== '__default__') {
+      replyToPhone(targetPhoneId, 'session.stream', streamPayload);
+      return;
+    }
+    const sid = streamPayload?.session?.id || streamPayload?.sessionId || '';
+    const src = streamPayload?.session?.source || streamPayload?.source || null;
+    const subs = sid && typeof sessionService.getSubscribersForSession === 'function'
+      ? sessionService.getSubscribersForSession(sid, src)
+      : [];
+    if (subs.length > 0) {
+      for (const sub of subs) {
+        if (sub.phoneId && sub.phoneId !== '__default__') {
+          replyToPhone(sub.phoneId, 'session.stream', streamPayload);
+        }
+      }
+    } else {
+      broadcastToPhones('session.stream', streamPayload);
     }
   });
 
   metricsService.on('updated', (metricsSnap) => {
-    if (relay.peerOnline) {
-      relay.sendEnvelope('metrics.data', metricsSnap);
+    if (!relay.peerOnline) return;
+    const sid = metricsSnap?.sessionId || '';
+    const src = metricsSnap?.source || null;
+    const subs =
+      sid && typeof sessionService.getSubscribersForSession === 'function'
+        ? sessionService.getSubscribersForSession(sid, src).filter((s) => s.phoneId && s.phoneId !== '__default__')
+        : [];
+    if (subs.length > 0) {
+      broadcastToPhones('metrics.data', metricsSnap, {
+        filterPhoneIds: subs.map((s) => s.phoneId),
+        includeOfflineNotify: false,
+      });
+    } else {
+      broadcastToPhones('metrics.data', metricsSnap, { includeOfflineNotify: false });
     }
   });
 
   notificationEngine.on('notified', () => {
     if (relay.peerOnline) {
-      relay.sendEnvelope('approval.list', {
+      broadcastToPhones('approval.list', {
         approvals: notificationEngine.getPendingApprovalsList(),
       });
     }
   });
 
-  const pushInitialStateToPhone = async () => {
+  const pushInitialStateToPhone = async (targetPhoneId = null) => {
     try {
       const [q, agCatalog, codexModels] = await Promise.all([
         buildCombinedQuotaPayload({ forceRefresh: false }),
         fetchAntigravityModelCatalog(),
         codexClient.getModelCatalog(),
       ]);
-      relay.sendEnvelope('quota.data', q);
-      relay.sendEnvelope('session.list', sessionService.listSessions());
-      relay.sendEnvelope('model.list', {
+      const emitState = (type, payload) => {
+        if (targetPhoneId) {
+          replyToPhone(targetPhoneId, type, payload);
+        } else {
+          broadcastToPhones(type, payload);
+        }
+      };
+      emitState('quota.data', q);
+      emitState('session.list', sessionService.listSessions());
+      emitState('model.list', {
         ok: true,
         antigravityModels: agCatalog.models || [],
         codexModels: codexModels || [],
         defaultAntigravityModelId: agCatalog.defaultModelId || '',
       });
-      relay.sendEnvelope('approval.list', {
+      emitState('approval.list', {
         approvals: notificationEngine.getPendingApprovalsList(),
       });
       const defaultDesktop = getDefaultDesktopDir();
-      relay.sendEnvelope('projects.config.data', {
+      emitState('projects.config.data', {
         ok: true,
         projectsRootDir: config.projectsRootDir || defaultDesktop,
         defaultDesktopDir: defaultDesktop,
@@ -364,96 +432,148 @@ export function attachBusinessProtocolRouter({
     }
   };
 
-  relay.on('paired', () => {
-    pushInitialStateToPhone();
+  const notifyPromotedWriteLockOwner = (promotedSub) => {
+    if (!promotedSub || !promotedSub.phoneId || promotedSub.phoneId === '__default__') return;
+    if (typeof sessionService.getSessionDetail !== 'function') return;
+    try {
+      const raw = sessionService.getSessionDetail(promotedSub.sessionId, promotedSub.source);
+      const annotated =
+        typeof sessionService._attachWriteLockMetadata === 'function'
+          ? sessionService._attachWriteLockMetadata(raw, promotedSub.sessionId, promotedSub.source, promotedSub.phoneId)
+          : raw;
+      replyToPhone(promotedSub.phoneId, 'session.stream', { ok: true, mode: 'snapshot', ...annotated });
+    } catch { /* ignore */ }
+  };
+
+  relay.on('paired', (info) => {
+    pushInitialStateToPhone(info?.phoneId || info?.phoneDeviceId || null);
   });
 
-  relay.on('presence', ({ online }) => {
+  relay.on('presence', ({ phoneId = '', online, anyPeerOnline }) => {
     if (online) {
-      pushInitialStateToPhone();
-    } else {
-      sessionService.unsubscribeSession();
+      pushInitialStateToPhone(phoneId || null);
+      return;
+    }
+
+    const unsubRes = sessionService.unsubscribeSession(phoneId || null);
+    if (unsubRes?.promotedHolder) {
+      notifyPromotedWriteLockOwner(unsubRes.promotedHolder);
+    }
+    if (
+      unsubRes?.prevSub &&
+      unsubRes.prevSub.source === 'codex' &&
+      unsubRes.prevSub.sessionId &&
+      !(unsubRes.remainingSubscribers?.length > 0)
+    ) {
+      codexClient.releaseThreadWriter(unsubRes.prevSub.sessionId, 'phone_offline').catch(() => {});
+    }
+
+    const stillAnyOnline = typeof anyPeerOnline === 'boolean' ? anyPeerOnline : relay.peerOnline;
+    if (!stillAnyOnline) {
       metricsService.clearSubscription();
       codexClient.releaseThreadWriter('', 'phone_offline').catch(() => {});
+    } else if (sessionService.subscription) {
+      metricsService.setSubscription?.(sessionService.subscription.sessionId, sessionService.subscription.source)?.catch?.(() => {});
+    } else {
+      metricsService.clearSubscription();
     }
   });
 
-  relay.on('authenticated', ({ paired, peerOnline }) => {
-    if (paired && peerOnline) {
+  relay.on('authenticated', (info) => {
+    if (Array.isArray(info?.onlinePhoneIds) && info.onlinePhoneIds.length > 0) {
+      for (const pid of info.onlinePhoneIds) {
+        pushInitialStateToPhone(pid);
+      }
+      return;
+    }
+    if (info?.phoneId) {
+      pushInitialStateToPhone(info.phoneId);
+      return;
+    }
+    if (info?.paired && info?.peerOnline) {
       pushInitialStateToPhone();
     }
   });
 
-  async function dispatchChatMessage({ sessionId, source, text, modelId }, reqId) {
+  async function dispatchChatMessage({ sessionId, source, text, modelId }, reqId, phoneId = '') {
     const cleanText = String(text || '').trim();
     if (!sessionId || !cleanText) {
-      relay.sendEnvelope('chat.ack', { ok: false, sessionId, error: '会话 ID 或消息内容为空' }, reqId);
+      replyToPhone(phoneId, 'chat.ack', { ok: false, sessionId, error: '会话 ID 或消息内容为空' }, reqId);
       return;
     }
 
     const effectiveModelId =
       String(modelId || '').trim() || getSessionModelChoice(source, sessionId)?.modelId || '';
 
-    try {
-      metricsService.onUserSend({ sessionId, source, ts: Date.now() });
-      let codexResult = null;
-      if (source === 'codex') {
-        codexResult = await codexClient.sendMessageToThread(sessionId, cleanText, { modelSpec: effectiveModelId });
-      } else {
-        await sendAntigravityMessage(sessionId, cleanText, {
-          cdpAvailable: Boolean(sessionService.cdpStatus?.available),
-          modelId: effectiveModelId,
-        });
-      }
-      const forkedFrom = codexResult?.forkedFrom || null;
-      const ackMessage = forkedFrom
-        ? '原会话正被电脑 Codex 锁定，已自动无损续接并送达'
-        : null;
-      relay.sendEnvelope(
-        'chat.ack',
-        {
-          ok: true,
-          sessionId,
-          effectiveSessionId: codexResult?.effectiveThreadId || sessionId,
-          forked: Boolean(forkedFrom),
-          message: ackMessage,
-          source,
-          sentText: cleanText,
-          appliedModelId: effectiveModelId,
-        },
-        reqId
-      );
-      if (source === 'codex' && sessionService.subscription?.sessionId === sessionId) {
-        sessionService._pollSubscribedSession().catch(() => {});
-      }
-    } catch (err) {
-      metricsService.onUserSendFailed({ sessionId });
-      const fullErr = err?.rawError || err?.message || String(err);
-      const userErr = err?.userMessage || err?.message || '发送失败';
-      logger.error(
-        'ChatSend',
-        `Failed sending to ${source}:${sessionId}: ${fullErr}`,
-        {
-          sessionId,
-          source,
-          code: err?.code || null,
-          rpcCode: err?.rpcCode ?? null,
-          attempts: err?.attempts ?? 1,
+    await enqueueSessionWrite(source, sessionId, async () => {
+      try {
+        metricsService.onUserSend?.({ sessionId, source, ts: Date.now() });
+        let codexResult = null;
+        if (source === 'codex') {
+          codexResult = await codexClient.sendMessageToThread(sessionId, cleanText, { modelSpec: effectiveModelId });
+        } else {
+          await sendAntigravityMessageFn(sessionId, cleanText, {
+            cdpAvailable: Boolean(sessionService.cdpStatus?.available),
+            modelId: effectiveModelId,
+          });
         }
-      );
-      relay.sendEnvelope(
-        'chat.ack',
-        {
-          ok: false,
-          sessionId,
-          source,
-          code: err?.code || null,
-          error: userErr,
-          rawError: fullErr,
-        },
-        reqId
-      );
-    }
+        const forkedFrom = codexResult?.forkedFrom || null;
+        const ackMessage = forkedFrom
+          ? '原会话正被电脑 Codex 锁定，已自动无损续接并送达'
+          : null;
+        replyToPhone(
+          phoneId,
+          'chat.ack',
+          {
+            ok: true,
+            sessionId,
+            effectiveSessionId: codexResult?.effectiveThreadId || sessionId,
+            forked: Boolean(forkedFrom),
+            message: ackMessage,
+            source,
+            sentText: cleanText,
+            appliedModelId: effectiveModelId,
+          },
+          reqId
+        );
+        const hasSubs =
+          typeof sessionService.hasAnySubscriberForSession === 'function'
+            ? sessionService.hasAnySubscriberForSession(sessionId, source)
+            : sessionService.subscription?.sessionId === sessionId;
+        if (source === 'codex' && hasSubs) {
+          sessionService._pollSubscribedSession?.().catch(() => {});
+        }
+      } catch (err) {
+        metricsService.onUserSendFailed?.({ sessionId });
+        const fullErr = err?.rawError || err?.message || String(err);
+        const userErr = err?.userMessage || err?.message || '发送失败';
+        logger.error(
+          'ChatSend',
+          `Failed sending to ${source}:${sessionId}: ${fullErr}`,
+          {
+            sessionId,
+            source,
+            phoneId: phoneId || null,
+            code: err?.code || null,
+            rpcCode: err?.rpcCode ?? null,
+            attempts: err?.attempts ?? 1,
+          }
+        );
+        replyToPhone(
+          phoneId,
+          'chat.ack',
+          {
+            ok: false,
+            sessionId,
+            source,
+            code: err?.code || null,
+            error: userErr,
+            rawError: fullErr,
+          },
+          reqId
+        );
+      }
+    });
   }
 
   // Active mobile-to-desktop chunked uploads: uploadId -> { fileName, mimeType, totalChunks, chunks, bytes, createdAt }
@@ -486,37 +606,51 @@ export function attachBusinessProtocolRouter({
     return path.join(dir, `${stem}_${Date.now().toString().slice(-5)}${ext}`);
   }
 
-  // Protocol v1 request router
-  relay.on('message', async ({ type, reqId, payload }) => {
+  // Protocol v1 request router (phoneId propagated end-to-end; all request replies unicast strictly to sender)
+  relay.on('message', async ({ type, reqId, payload, phoneId = '' }) => {
+    const senderPhoneId = String(phoneId || '').trim();
+    const senderDeviceName = relay.getPhoneSession?.(senderPhoneId)?.deviceName || senderPhoneId;
     try {
       switch (type) {
         case 'session.list.get': {
           const list = sessionService.listSessions();
-          relay.sendEnvelope('session.list', list, reqId);
+          replyToPhone(senderPhoneId, 'session.list', list, reqId);
           break;
         }
         case 'session.open': {
           const sessionId = String(payload?.sessionId || '').trim();
           const source = String(payload?.source || 'antigravity').trim();
           if (!sessionId) {
-            relay.sendEnvelope('session.stream', { ok: false, error: 'Missing sessionId' }, reqId);
+            replyToPhone(senderPhoneId, 'session.stream', { ok: false, error: 'Missing sessionId' }, reqId);
             return;
           }
-          const prevSub = sessionService.subscription;
-          if (prevSub && prevSub.source === 'codex' && prevSub.sessionId && prevSub.sessionId !== sessionId) {
-            codexClient.releaseThreadWriter(prevSub.sessionId, 'session_switch').catch(() => {});
-          }
+          const prevSub =
+            typeof sessionService.getSubscriptionForPhone === 'function'
+              ? sessionService.getSubscriptionForPhone(senderPhoneId || '__default__')
+              : sessionService.subscription;
           if (source === 'antigravity') {
             await fetchAntigravityModelCatalog().catch(() => {});
           } else {
             await codexClient.getModelCatalog().catch(() => {});
           }
-          const detail = sessionService.subscribeSession(sessionId, source);
-          relay.sendEnvelope('session.stream', { ok: true, mode: 'snapshot', ...detail }, reqId);
-          relay.sendEnvelope('approval.list', {
+          const detail = sessionService.subscribeSession(sessionId, source, {
+            phoneId: senderPhoneId || '__default__',
+            deviceName: senderDeviceName,
+          });
+          if (
+            prevSub &&
+            prevSub.source === 'codex' &&
+            prevSub.sessionId &&
+            prevSub.sessionId !== sessionId &&
+            !(sessionService.hasAnySubscriberForSession?.(prevSub.sessionId, 'codex'))
+          ) {
+            codexClient.releaseThreadWriter(prevSub.sessionId, 'session_switch').catch(() => {});
+          }
+          replyToPhone(senderPhoneId, 'session.stream', { ok: true, mode: 'snapshot', ...detail }, reqId);
+          replyToPhone(senderPhoneId, 'approval.list', {
             approvals: notificationEngine.getPendingApprovalsList(),
           });
-          metricsService.setSubscription(sessionId, source).catch(() => {});
+          metricsService.setSubscription?.(sessionId, source)?.catch?.(() => {});
           break;
         }
         case 'model.list.get': {
@@ -525,7 +659,8 @@ export function attachBusinessProtocolRouter({
             fetchAntigravityModelCatalog({ forceRefresh }),
             codexClient.getModelCatalog({ forceRefresh }),
           ]);
-          relay.sendEnvelope(
+          replyToPhone(
+            senderPhoneId,
             'model.list',
             {
               ok: true,
@@ -543,7 +678,8 @@ export function attachBusinessProtocolRouter({
           const rawModelId = String(payload?.modelId || '').trim();
           const rawModelLabel = String(payload?.modelLabel || rawModelId).trim();
           if (!sessionId || !rawModelId) {
-            relay.sendEnvelope(
+            replyToPhone(
+              senderPhoneId,
               'session.model.ack',
               { ok: false, sessionId, source, error: '缺少 sessionId 或 modelId' },
               reqId
@@ -578,21 +714,37 @@ export function attachBusinessProtocolRouter({
           }
 
           logger.info('ModelSwitch', `Set ${source}:${sessionId.slice(0, 8)} model -> ${finalLabel} (${finalId})`);
-          relay.sendEnvelope(
+          replyToPhone(
+            senderPhoneId,
             'session.model.ack',
             { ok: true, sessionId, source, currentModelId: finalId, currentModelLabel: finalLabel },
             reqId
           );
-          relay.sendEnvelope('session.list', sessionService.listSessions());
-          if (sessionService.subscription?.sessionId === sessionId) {
-            const detail = sessionService.subscribeSession(sessionId, source);
-            relay.sendEnvelope('session.stream', { ok: true, mode: 'snapshot', ...detail });
+          broadcastToPhones('session.list', sessionService.listSessions());
+          const subs =
+            typeof sessionService.getSubscribersForSession === 'function'
+              ? sessionService.getSubscribersForSession(sessionId, source)
+              : [];
+          if (subs.length > 0) {
+            const rawDetail = sessionService.getSessionDetail(sessionId, source);
+            for (const sub of subs) {
+              const annotated =
+                typeof sessionService._attachWriteLockMetadata === 'function'
+                  ? sessionService._attachWriteLockMetadata(rawDetail, sessionId, source, sub.phoneId)
+                  : rawDetail;
+              replyToPhone(sub.phoneId === '__default__' ? senderPhoneId : sub.phoneId, 'session.stream', {
+                ok: true,
+                mode: 'snapshot',
+                ...annotated,
+              });
+            }
           }
           break;
         }
         case 'projects.config.get': {
           const defaultDesktop = getDefaultDesktopDir();
-          relay.sendEnvelope(
+          replyToPhone(
+            senderPhoneId,
             'projects.config.data',
             {
               ok: true,
@@ -613,9 +765,12 @@ export function attachBusinessProtocolRouter({
               nextDir = validateWorkspaceRootDir(payload.projectsRootDir);
             }
             config.projectsRootDir = nextDir;
-            saveConfig(config);
+            if (!config._ephemeral) {
+              saveConfig(config);
+            }
             logger.info('ProjectsConfig', `Updated projectsRootDir -> ${nextDir}`);
-            relay.sendEnvelope(
+            replyToPhone(
+              senderPhoneId,
               'projects.config.data',
               {
                 ok: true,
@@ -627,7 +782,8 @@ export function attachBusinessProtocolRouter({
               reqId
             );
           } catch (cfgErr) {
-            relay.sendEnvelope(
+            replyToPhone(
+              senderPhoneId,
               'projects.config.data',
               {
                 ok: false,
@@ -681,8 +837,9 @@ export function attachBusinessProtocolRouter({
             }
 
             const freshList = sessionService.listSessions();
-            relay.sendEnvelope('session.list', freshList);
-            relay.sendEnvelope(
+            broadcastToPhones('session.list', freshList);
+            replyToPhone(
+              senderPhoneId,
               'project.create.ack',
               {
                 ok: true,
@@ -695,7 +852,8 @@ export function attachBusinessProtocolRouter({
             );
           } catch (createErr) {
             logger.error('ProjectCreate', `Failed creating project: ${createErr.message}`);
-            relay.sendEnvelope(
+            replyToPhone(
+              senderPhoneId,
               'project.create.ack',
               {
                 ok: false,
@@ -707,13 +865,24 @@ export function attachBusinessProtocolRouter({
           break;
         }
         case 'session.close': {
-          const prevSub = sessionService.subscription;
-          sessionService.unsubscribeSession();
-          metricsService.clearSubscription();
-          if (prevSub && prevSub.source === 'codex' && prevSub.sessionId) {
-            codexClient.releaseThreadWriter(prevSub.sessionId, 'session_close').catch(() => {});
+          const unsubRes = sessionService.unsubscribeSession(senderPhoneId || null);
+          if (unsubRes?.promotedHolder) {
+            notifyPromotedWriteLockOwner(unsubRes.promotedHolder);
           }
-          relay.sendEnvelope('ack', { ok: true, closed: true }, reqId);
+          if (
+            unsubRes?.prevSub &&
+            unsubRes.prevSub.source === 'codex' &&
+            unsubRes.prevSub.sessionId &&
+            !(unsubRes.remainingSubscribers?.length > 0)
+          ) {
+            codexClient.releaseThreadWriter(unsubRes.prevSub.sessionId, 'session_close').catch(() => {});
+          }
+          if (sessionService.subscription) {
+            metricsService.setSubscription?.(sessionService.subscription.sessionId, sessionService.subscription.source)?.catch?.(() => {});
+          } else {
+            metricsService.clearSubscription();
+          }
+          replyToPhone(senderPhoneId, 'ack', { ok: true, closed: true }, reqId);
           break;
         }
         case 'chat.send': {
@@ -724,7 +893,8 @@ export function attachBusinessProtocolRouter({
               text: String(payload?.text || ''),
               modelId: String(payload?.modelId || ''),
             },
-            reqId
+            reqId,
+            senderPhoneId
           );
           break;
         }
@@ -738,12 +908,14 @@ export function attachBusinessProtocolRouter({
               text: mappedText,
               modelId: String(payload?.modelId || ''),
             },
-            reqId
+            reqId,
+            senderPhoneId
           );
           break;
         }
         case 'approval.list.get': {
-          relay.sendEnvelope(
+          replyToPhone(
+            senderPhoneId,
             'approval.list',
             { approvals: notificationEngine.getPendingApprovalsList() },
             reqId
@@ -751,20 +923,24 @@ export function attachBusinessProtocolRouter({
           break;
         }
         case 'approval.respond': {
-          await notificationEngine.handleApprovalRespond(payload || {}, reqId);
+          await notificationEngine.handleApprovalRespond(payload || {}, reqId, senderPhoneId || null);
           break;
         }
         case 'quota.get': {
           const forceRefresh = Boolean(payload?.force);
           const snap = await buildCombinedQuotaPayload({ forceRefresh });
-          relay.sendEnvelope('quota.data', snap, reqId);
+          replyToPhone(senderPhoneId, 'quota.data', snap, reqId);
           break;
         }
         case 'metrics.get': {
-          const sessionId = String(payload?.sessionId || sessionService.subscription?.sessionId || '').trim();
-          const source = String(payload?.source || sessionService.subscription?.source || 'antigravity').trim();
+          const phoneSub =
+            typeof sessionService.getSubscriptionForPhone === 'function'
+              ? sessionService.getSubscriptionForPhone(senderPhoneId || '__default__')
+              : sessionService.subscription;
+          const sessionId = String(payload?.sessionId || phoneSub?.sessionId || '').trim();
+          const source = String(payload?.source || phoneSub?.source || 'antigravity').trim();
           const snap = await metricsService.getMetricsSnapshot({ sessionId, source });
-          relay.sendEnvelope('metrics.data', snap, reqId);
+          replyToPhone(senderPhoneId, 'metrics.data', snap, reqId);
           break;
         }
         case 'artifact.get': {
@@ -774,7 +950,7 @@ export function attachBusinessProtocolRouter({
           await sessionService.handleArtifactRequest(
             { sessionId, artifactId, mode },
             (replyType, replyPayload) => {
-              relay.sendEnvelope(replyType, replyPayload, reqId || crypto.randomUUID());
+              replyToPhone(senderPhoneId, replyType, replyPayload, reqId || crypto.randomUUID());
             }
           );
           break;
@@ -785,20 +961,21 @@ export function attachBusinessProtocolRouter({
           await sessionService.handleDirectFileDownloadRequest(
             { sessionId, filePath },
             (replyType, replyPayload) => {
-              relay.sendEnvelope(replyType, replyPayload, reqId || crypto.randomUUID());
+              replyToPhone(senderPhoneId, replyType, replyPayload, reqId || crypto.randomUUID());
             }
           );
           break;
         }
         case 'upload.chunk': {
           const uploadId = String(payload?.uploadId || '').trim();
+          const uploadKey = senderPhoneId ? `${senderPhoneId}:${uploadId}` : uploadId;
           const fileName = String(payload?.fileName || 'upload.bin').trim();
           const mimeType = String(payload?.mimeType || 'application/octet-stream').trim();
           const chunkIndex = Number(payload?.chunkIndex ?? 0);
           const totalChunks = Math.max(1, Number(payload?.totalChunks ?? 1));
           const b64 = String(payload?.base64Chunk || '');
           if (!uploadId || !b64) {
-            relay.sendEnvelope('upload.ack', { ok: false, uploadId, error: '无效的上传分片' }, reqId);
+            replyToPhone(senderPhoneId, 'upload.ack', { ok: false, uploadId, error: '无效的上传分片' }, reqId);
             return;
           }
 
@@ -808,7 +985,7 @@ export function attachBusinessProtocolRouter({
             if (now - st.createdAt > 10 * 60 * 1000) activeMobileUploads.delete(uid);
           }
 
-          let entry = activeMobileUploads.get(uploadId);
+          let entry = activeMobileUploads.get(uploadKey);
           if (!entry) {
             entry = {
               fileName,
@@ -818,14 +995,15 @@ export function attachBusinessProtocolRouter({
               bytes: 0,
               createdAt: now,
             };
-            activeMobileUploads.set(uploadId, entry);
+            activeMobileUploads.set(uploadKey, entry);
           }
 
           const decoded = Buffer.from(b64, 'base64');
           entry.bytes += decoded.length;
           if (entry.bytes > MAX_MOBILE_UPLOAD_BYTES) {
-            activeMobileUploads.delete(uploadId);
-            relay.sendEnvelope(
+            activeMobileUploads.delete(uploadKey);
+            replyToPhone(
+              senderPhoneId,
               'upload.ack',
               { ok: false, uploadId, error: '上传文件超过 64 MB 大小上限' },
               reqId
@@ -840,6 +1018,7 @@ export function attachBusinessProtocolRouter({
         }
         case 'upload.complete': {
           const uploadId = String(payload?.uploadId || '').trim();
+          const uploadKey = senderPhoneId ? `${senderPhoneId}:${uploadId}` : uploadId;
           const sessionId = String(payload?.sessionId || '').trim();
           const source = String(payload?.source || 'antigravity').trim();
           const deliverToChat = payload?.deliverToChat !== false;
@@ -847,15 +1026,16 @@ export function attachBusinessProtocolRouter({
           const modelId =
             String(payload?.modelId || '').trim() || getSessionModelChoice(source, sessionId)?.modelId || '';
 
-          const entry = activeMobileUploads.get(uploadId);
+          const entry = activeMobileUploads.get(uploadKey) || activeMobileUploads.get(uploadId);
           if (!entry) {
-            relay.sendEnvelope('upload.ack', { ok: false, uploadId, error: '未找到上传分片缓存或已超时' }, reqId);
+            replyToPhone(senderPhoneId, 'upload.ack', { ok: false, uploadId, error: '未找到上传分片缓存或已超时' }, reqId);
             return;
           }
+          activeMobileUploads.delete(uploadKey);
           activeMobileUploads.delete(uploadId);
 
           if (entry.chunks.some((c) => c === null)) {
-            relay.sendEnvelope('upload.ack', { ok: false, uploadId, error: '部分上传分片缺失，请重试' }, reqId);
+            replyToPhone(senderPhoneId, 'upload.ack', { ok: false, uploadId, error: '部分上传分片缺失，请重试' }, reqId);
             return;
           }
 
@@ -873,43 +1053,46 @@ export function attachBusinessProtocolRouter({
               /\.(png|jpg|jpeg|webp|gif)$/i.test(savedPath);
 
             if (deliverToChat && sessionId) {
-              metricsService.onUserSend({ sessionId, source, ts: Date.now() });
-              if (source === 'codex') {
-                const textForCodex = isImage
-                  ? promptText || `请查看我从手机发送的图片（已同步保存于 ${savedPath}）。`
-                  : `@[${savedPath}]\n${promptText || `我已从手机上传文件「${path.basename(savedPath)}」至 ${savedPath}，请查看处理。`}`;
-                await codexClient.sendMessageToThread(sessionId, textForCodex, {
-                  modelSpec: modelId,
-                  imagePaths: isImage ? [savedPath] : [],
-                });
-              } else {
-                if (isImage) {
-                  const textForAg =
-                    promptText || `请查看我从手机发来的图片（同时已保存至电脑目录：${savedPath}）。`;
-                  await sendAntigravityMessage(sessionId, textForAg, {
-                    cdpAvailable: Boolean(sessionService.cdpStatus?.available),
-                    modelId,
-                    mediaItems: [
-                      {
-                        mimeType: entry.mimeType.startsWith('image/') ? entry.mimeType : 'image/png',
-                        inlineData: fullBuf.toString('base64'),
-                        savedPath,
-                      },
-                    ],
+              await enqueueSessionWrite(source, sessionId, async () => {
+                metricsService.onUserSend?.({ sessionId, source, ts: Date.now() });
+                if (source === 'codex') {
+                  const textForCodex = isImage
+                    ? promptText || `请查看我从手机发送的图片（已同步保存于 ${savedPath}）。`
+                    : `@[${savedPath}]\n${promptText || `我已从手机上传文件「${path.basename(savedPath)}」至 ${savedPath}，请查看处理。`}`;
+                  await codexClient.sendMessageToThread(sessionId, textForCodex, {
+                    modelSpec: modelId,
+                    imagePaths: isImage ? [savedPath] : [],
                   });
                 } else {
-                  const textForAg = `@[${savedPath}]\n${
-                    promptText || `我已从手机实时上传文件「${path.basename(savedPath)}」到项目目录 (${savedPath})，请查看处理。`
-                  }`;
-                  await sendAntigravityMessage(sessionId, textForAg, {
-                    cdpAvailable: Boolean(sessionService.cdpStatus?.available),
-                    modelId,
-                  });
+                  if (isImage) {
+                    const textForAg =
+                      promptText || `请查看我从手机发来的图片（同时已保存至电脑目录：${savedPath}）。`;
+                    await sendAntigravityMessageFn(sessionId, textForAg, {
+                      cdpAvailable: Boolean(sessionService.cdpStatus?.available),
+                      modelId,
+                      mediaItems: [
+                        {
+                          mimeType: entry.mimeType.startsWith('image/') ? entry.mimeType : 'image/png',
+                          inlineData: fullBuf.toString('base64'),
+                          savedPath,
+                        },
+                      ],
+                    });
+                  } else {
+                    const textForAg = `@[${savedPath}]\n${
+                      promptText || `我已从手机实时上传文件「${path.basename(savedPath)}」到项目目录 (${savedPath})，请查看处理。`
+                    }`;
+                    await sendAntigravityMessageFn(sessionId, textForAg, {
+                      cdpAvailable: Boolean(sessionService.cdpStatus?.available),
+                      modelId,
+                    });
+                  }
                 }
-              }
+              });
             }
 
-            relay.sendEnvelope(
+            replyToPhone(
+              senderPhoneId,
               'upload.ack',
               {
                 ok: true,
@@ -924,18 +1107,18 @@ export function attachBusinessProtocolRouter({
             );
           } catch (upErr) {
             logger.error('MobileUpload', `Upload completion failed: ${upErr.message}`);
-            relay.sendEnvelope('upload.ack', { ok: false, uploadId, error: upErr.message }, reqId);
+            replyToPhone(senderPhoneId, 'upload.ack', { ok: false, uploadId, error: upErr.message }, reqId);
           }
           break;
         }
         default: {
-          relay.sendEnvelope('ack', { receivedType: type, ok: true }, reqId);
+          replyToPhone(senderPhoneId, 'ack', { receivedType: type, ok: true }, reqId);
           break;
         }
       }
     } catch (err) {
       logger.error('Router', `Error handling ${type}: ${err.message}`);
-      relay.sendEnvelope('protocol.error', { code: 'handler_error', message: err.message }, reqId);
+      replyToPhone(senderPhoneId, 'protocol.error', { code: 'handler_error', message: err.message }, reqId);
     }
   });
 }

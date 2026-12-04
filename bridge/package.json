@@ -11,7 +11,8 @@
     "pair-code": "node --no-warnings src/index.mjs --show-pair-code",
     "re-pair": "node --no-warnings src/index.mjs --trigger-repair",
     "test:wake": "node --no-warnings src/selftest-wake.mjs",
-    "selftest-loopback": "node --no-warnings src/selftest-loopback.mjs"
+    "selftest-loopback": "node --no-warnings src/selftest-loopback.mjs",
+    "selftest-multi-phone": "node --no-warnings src/selftest-multi-phone.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"

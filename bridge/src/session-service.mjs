@@ -220,8 +220,10 @@ export class SessionService extends EventEmitter {
     this.streamTimer = null;
     this.lastListFingerprint = '';
 
-    // Active phone subscription: { sessionId, source, lastSig }
-    this.subscription = null;
+    // Per-phone active subscriptions: phoneId -> { phoneId, deviceName, sessionId, source, sessionKey, lastSig, lastLiveText, openedAt }
+    this.subscriptions = new Map();
+    // Per-session single-writer lock: `${source}:${sessionId}` -> { phoneId, deviceName, acquiredAt }
+    this.sessionWriteLocks = new Map();
 
     // Security whitelist per session: sessionId -> Map<artifactId, { path, name, kind, mimeType, diffText, filePath }>
     this.artifactRegistry = new Map();
@@ -314,15 +316,225 @@ export class SessionService extends EventEmitter {
     };
   }
 
-  subscribeSession(sessionId, source = 'antigravity') {
-    const detail = this.getSessionDetail(sessionId, source);
-    const sig = this._computeDetailSignature(detail);
-    this.subscription = { sessionId, source, lastSig: sig, lastLiveText: '' };
-    return detail;
+  get subscription() {
+    let latest = null;
+    for (const sub of this.subscriptions.values()) {
+      if (!latest || sub.openedAt >= latest.openedAt) latest = sub;
+    }
+    return latest;
   }
 
-  unsubscribeSession() {
-    this.subscription = null;
+  set subscription(val) {
+    if (!val) {
+      this.subscriptions.clear();
+      this.sessionWriteLocks.clear();
+      return;
+    }
+    const phoneId = String(val.phoneId || '__default__').trim() || '__default__';
+    const source = String(val.source || 'antigravity').trim();
+    const sessionId = String(val.sessionId || '').trim();
+    const sessionKey = `${source}:${sessionId}`;
+    this.subscriptions.set(phoneId, {
+      phoneId,
+      deviceName: String(val.deviceName || phoneId),
+      sessionId,
+      source,
+      sessionKey,
+      lastSig: val.lastSig || '',
+      lastLiveText: val.lastLiveText || '',
+      openedAt: val.openedAt || Date.now(),
+    });
+    if (sessionId && !this.sessionWriteLocks.has(sessionKey)) {
+      this.sessionWriteLocks.set(sessionKey, {
+        phoneId,
+        deviceName: String(val.deviceName || phoneId),
+        acquiredAt: Date.now(),
+      });
+    }
+  }
+
+  getSubscriptionForPhone(phoneId) {
+    const pid = String(phoneId || '__default__').trim() || '__default__';
+    return this.subscriptions.get(pid) || null;
+  }
+
+  getSubscribersForSession(sessionId, source = null) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return [];
+    const out = [];
+    for (const sub of this.subscriptions.values()) {
+      if (sub.sessionId === sid && (!source || sub.source === source)) {
+        out.push(sub);
+      }
+    }
+    out.sort((a, b) => (a.openedAt || 0) - (b.openedAt || 0));
+    return out;
+  }
+
+  hasAnySubscriberForSession(sessionId, source = null) {
+    return this.getSubscribersForSession(sessionId, source).length > 0;
+  }
+
+  hasAnySubscriberForSource(source) {
+    for (const sub of this.subscriptions.values()) {
+      if (sub.source === source) return true;
+    }
+    return false;
+  }
+
+  getWriteLockInfo(sessionId, source = 'antigravity', phoneId = '__default__') {
+    const sid = String(sessionId || '').trim();
+    const src = String(source || 'antigravity').trim();
+    const pid = String(phoneId || '__default__').trim() || '__default__';
+    const sessionKey = `${src}:${sid}`;
+    const holder = this.sessionWriteLocks.get(sessionKey) || null;
+    if (!holder) {
+      return {
+        sessionId: sid,
+        source: src,
+        holderPhoneId: null,
+        holderDeviceName: null,
+        isOwner: true,
+        readOnly: false,
+        heldByOther: false,
+      };
+    }
+    const isOwner = holder.phoneId === pid;
+    return {
+      sessionId: sid,
+      source: src,
+      holderPhoneId: holder.phoneId,
+      holderDeviceName: holder.deviceName || holder.phoneId,
+      isOwner,
+      readOnly: !isOwner,
+      heldByOther: !isOwner,
+    };
+  }
+
+  _attachWriteLockMetadata(detail, sessionId, source, phoneId) {
+    const lock = this.getWriteLockInfo(sessionId, source, phoneId);
+    const enrichedSession = detail?.session
+      ? {
+          ...detail.session,
+          readOnly: lock.readOnly,
+          writeLockHeldByOther: lock.heldByOther,
+          writeLockHolderPhoneId: lock.holderPhoneId,
+          writeLockHolderDeviceName: lock.holderDeviceName,
+        }
+      : detail?.session;
+    return {
+      ...detail,
+      session: enrichedSession,
+      writeLock: lock,
+    };
+  }
+
+  _releaseWriteLockForPhoneOnKey(phoneId, sessionKey) {
+    const holder = this.sessionWriteLocks.get(sessionKey);
+    if (!holder || holder.phoneId !== phoneId) {
+      return null;
+    }
+    this.sessionWriteLocks.delete(sessionKey);
+    const remaining = [];
+    for (const sub of this.subscriptions.values()) {
+      if (sub.sessionKey === sessionKey && sub.phoneId !== phoneId) {
+        remaining.push(sub);
+      }
+    }
+    remaining.sort((a, b) => (a.openedAt || 0) - (b.openedAt || 0));
+    if (remaining.length > 0) {
+      const nextOwner = remaining[0];
+      this.sessionWriteLocks.set(sessionKey, {
+        phoneId: nextOwner.phoneId,
+        deviceName: nextOwner.deviceName || nextOwner.phoneId,
+        acquiredAt: Date.now(),
+      });
+      return nextOwner;
+    }
+    return null;
+  }
+
+  subscribeSession(sessionId, source = 'antigravity', { phoneId = '__default__', deviceName = '' } = {}) {
+    const sid = String(sessionId || '').trim();
+    const src = String(source || 'antigravity').trim();
+    const pid = String(phoneId || '__default__').trim() || '__default__';
+    const label = String(deviceName || '').trim() || pid;
+    const sessionKey = `${src}:${sid}`;
+
+    const prevSub = this.subscriptions.get(pid);
+    if (prevSub && prevSub.sessionKey !== sessionKey) {
+      this.subscriptions.delete(pid);
+      const promoted = this._releaseWriteLockForPhoneOnKey(pid, prevSub.sessionKey);
+      if (promoted) {
+        const promotedDetail = this.getSessionDetail(prevSub.sessionId, prevSub.source);
+        const annotatedPromoted = this._attachWriteLockMetadata(
+          promotedDetail,
+          prevSub.sessionId,
+          prevSub.source,
+          promoted.phoneId
+        );
+        this.emit('session.stream', { mode: 'snapshot', ...annotatedPromoted }, { phoneId: promoted.phoneId });
+      }
+    }
+
+    const existingHolder = this.sessionWriteLocks.get(sessionKey);
+    if (!existingHolder) {
+      this.sessionWriteLocks.set(sessionKey, {
+        phoneId: pid,
+        deviceName: label,
+        acquiredAt: Date.now(),
+      });
+    } else if (existingHolder.phoneId === pid && label) {
+      existingHolder.deviceName = label;
+    }
+
+    const rawDetail = this.getSessionDetail(sid, src);
+    const sig = this._computeDetailSignature(rawDetail);
+    this.subscriptions.set(pid, {
+      phoneId: pid,
+      deviceName: label,
+      sessionId: sid,
+      source: src,
+      sessionKey,
+      lastSig: sig,
+      lastLiveText: '',
+      openedAt: Date.now(),
+    });
+    return this._attachWriteLockMetadata(rawDetail, sid, src, pid);
+  }
+
+  unsubscribeSession(phoneId = null) {
+    const pid = typeof phoneId === 'string' ? phoneId.trim() : '';
+    if (!pid) {
+      this.subscriptions.clear();
+      this.sessionWriteLocks.clear();
+      return {
+        prevSub: null,
+        releasedSessionKey: null,
+        remainingSubscribers: [],
+        promotedHolder: null,
+      };
+    }
+
+    const prevSub = this.subscriptions.get(pid) || null;
+    this.subscriptions.delete(pid);
+    if (!prevSub) {
+      return {
+        prevSub: null,
+        releasedSessionKey: null,
+        remainingSubscribers: [],
+        promotedHolder: null,
+      };
+    }
+
+    const promotedHolder = this._releaseWriteLockForPhoneOnKey(pid, prevSub.sessionKey);
+    const remainingSubscribers = this.getSubscribersForSession(prevSub.sessionId, prevSub.source);
+    return {
+      prevSub,
+      releasedSessionKey: prevSub.sessionKey,
+      remainingSubscribers,
+      promotedHolder,
+    };
   }
 
   getSessionDetail(sessionId, source = 'antigravity') {
@@ -559,21 +771,44 @@ export class SessionService extends EventEmitter {
   }
 
   async _pollSubscribedSession() {
-    if (!this.subscription) return;
-    const { sessionId, source } = this.subscription;
+    if (this.subscriptions.size === 0) return;
 
-    const detail = this.getSessionDetail(sessionId, source);
-    const sig = this._computeDetailSignature(detail);
-    if (sig !== this.subscription.lastSig) {
-      this.subscription.lastSig = sig;
-      this.emit('session.stream', {
-        mode: 'snapshot',
-        ...detail,
-      });
+    const groups = new Map();
+    for (const sub of this.subscriptions.values()) {
+      let g = groups.get(sub.sessionKey);
+      if (!g) {
+        g = { sessionId: sub.sessionId, source: sub.source, subs: [] };
+        groups.set(sub.sessionKey, g);
+      }
+      g.subs.push(sub);
     }
 
-    // Also poll live CDP DOM streaming if CDP is active for Antigravity
-    if (source === 'antigravity' && this.cdpStatus.available) {
+    let agGroups = [];
+    for (const group of groups.values()) {
+      const { sessionId, source, subs } = group;
+      const detail = this.getSessionDetail(sessionId, source);
+      const sig = this._computeDetailSignature(detail);
+      for (const sub of subs) {
+        if (sig !== sub.lastSig) {
+          sub.lastSig = sig;
+          const annotated = this._attachWriteLockMetadata(detail, sessionId, source, sub.phoneId);
+          this.emit(
+            'session.stream',
+            {
+              mode: 'snapshot',
+              ...annotated,
+            },
+            { phoneId: sub.phoneId }
+          );
+        }
+      }
+      if (source === 'antigravity') {
+        agGroups.push(group);
+      }
+    }
+
+    // Also poll live CDP DOM streaming once if any phone is subscribed to an Antigravity session
+    if (agGroups.length > 0 && this.cdpStatus.available) {
       try {
         const target = await findEditorTarget();
         if (target) {
@@ -584,22 +819,31 @@ export class SessionService extends EventEmitter {
               const lastDomMsg = domData.messages[domData.messages.length - 1];
               if (lastDomMsg.role === 'agent' && (lastDomMsg.working || lastDomMsg.text)) {
                 const liveKey = `${lastDomMsg.working}:${lastDomMsg.worked}:${(lastDomMsg.text || '').length}`;
-                if (liveKey !== this.subscription.lastLiveText) {
-                  this.subscription.lastLiveText = liveKey;
-                  this.emit('session.stream', {
-                    mode: 'live_tail',
-                    sessionId,
-                    source,
-                    liveMessage: {
-                      id: 'cdp-live-tail',
-                      role: 'agent',
-                      text: lastDomMsg.text || '',
-                      thinkingSummary: lastDomMsg.worked || '',
-                      toolSteps: (lastDomMsg.activity || []).map((a) => a.text),
-                      status: lastDomMsg.working ? 'streaming' : 'done',
-                      ts: Date.now(),
-                    },
-                  });
+                for (const group of agGroups) {
+                  for (const sub of group.subs) {
+                    if (liveKey !== sub.lastLiveText) {
+                      sub.lastLiveText = liveKey;
+                      this.emit(
+                        'session.stream',
+                        {
+                          mode: 'live_tail',
+                          sessionId: group.sessionId,
+                          source: group.source,
+                          writeLock: this.getWriteLockInfo(group.sessionId, group.source, sub.phoneId),
+                          liveMessage: {
+                            id: 'cdp-live-tail',
+                            role: 'agent',
+                            text: lastDomMsg.text || '',
+                            thinkingSummary: lastDomMsg.worked || '',
+                            toolSteps: (lastDomMsg.activity || []).map((a) => a.text),
+                            status: lastDomMsg.working ? 'streaming' : 'done',
+                            ts: Date.now(),
+                          },
+                        },
+                        { phoneId: sub.phoneId }
+                      );
+                    }
+                  }
                 }
               }
             }

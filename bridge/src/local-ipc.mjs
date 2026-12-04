@@ -119,6 +119,9 @@ export function startLocalControlServer({
           lanLastRttMs: lanServer?.lastRttMs ?? null,
           lanPairingCode: lanServer?.currentPairingCode || '',
           lanPairingExpiresAt: lanServer?.pairingExpiresAt || 0,
+          // Multi-phone session summary (strictly redacted: zero tokens)
+          onlinePhoneCount: transportRouter ? transportRouter.getOnlinePhoneIds().length : 0,
+          phones: transportRouter ? transportRouter.getPhoneSessionsSnapshot() : [],
           cdpAvailable: Boolean(sessionService?.cdpStatus?.available),
           cdpNote: sessionService?.cdpStatus?.note || '',
           quota: q
@@ -176,7 +179,8 @@ export function startLocalControlServer({
         if (!lanServer) {
           return send(400, { ok: false, error: 'lanServer unavailable' });
         }
-        const ok = lanServer.unpairAndRequestNewCode();
+        const body = await readJsonBody(req);
+        const ok = lanServer.unpairAndRequestNewCode(body?.phoneId || null);
         return send(200, { ok });
       }
 
@@ -205,7 +209,8 @@ export function startLocalControlServer({
       }
 
       if (req.method === 'POST' && url === '/api/unpair') {
-        const ok = relay.unpairAndRequestNewCode();
+        const body = await readJsonBody(req);
+        const ok = relay.unpairAndRequestNewCode(body?.phoneId || null);
         return send(200, { ok });
       }
 
