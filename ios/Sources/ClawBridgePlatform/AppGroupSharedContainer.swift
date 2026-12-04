@@ -778,12 +778,20 @@ public actor SharedStagingQueue {
             )
         }
         try FileManager.default.createDirectory(at: rootDirectoryURL, withIntermediateDirectories: true)
-        try ProcessCrossFileLock.withExclusiveAccess(to: manifestURL) {
-            var current = loadManifestInternalLocked()
+        var writeError: Error?
+        ProcessCrossFileLock.withExclusiveAccess(to: manifestURL) {
+            var current = self.loadManifestInternalLocked()
             current.removeAll { $0.batchId == batch.batchId }
             current.append(batch)
-            return { try saveManifestInternalLocked(current) }
-        }()
+            do {
+                try self.saveManifestInternalLocked(current)
+            } catch {
+                writeError = error
+            }
+        }
+        if let writeError {
+            throw writeError
+        }
     }
 
     public func peekPendingBatches() -> [StagedShareBatch] {
