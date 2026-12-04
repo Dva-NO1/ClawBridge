@@ -161,7 +161,7 @@ final class RuntimeBackgroundSyncAdapter: BackgroundSyncPerforming, LowRiskAppro
         }
 
         let connected = await conn.performShortBackgroundSync(
-            trigger: .notificationAction,
+            trigger: .backgroundRefresh,
             budgetSeconds: 7.0
         ) { [weak self] in
             let sent = await MainActor.run { () -> Bool in
