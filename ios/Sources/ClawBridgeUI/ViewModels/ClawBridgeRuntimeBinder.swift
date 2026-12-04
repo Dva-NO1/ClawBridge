@@ -775,7 +775,7 @@ public final class ClawBridgeRuntimeBinder {
                 }
                 return .success(())
             } catch {
-                return .failure(error.localizedDescription)
+                return .failure(ProtocolMessageError(error.localizedDescription))
             }
         }
 
