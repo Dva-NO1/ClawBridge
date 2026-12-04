@@ -490,7 +490,7 @@ final class CoreStressAndBoundaryTortureTests: XCTestCase {
 
         // 1) User sends chat message (`local-*`) AND quick command (`quick-*`) back-to-back within same millisecond
         let chatReqId = store.sendChatMessage(sessionId: "dsh-sess-1", source: "dsh", text: "部署预发环境")
-        let quickReqId = store.sendQuickCommand(sessionId: "dsh-sess-1", source: "dsh", commandKey: .status)
+        let quickReqId = store.sendQuickCommand(sessionId: "dsh-sess-1", source: "dsh", commandKey: .reportProgress)
         XCTAssertFalse(chatReqId.isEmpty)
         XCTAssertFalse(quickReqId.isEmpty)
         XCTAssertNotEqual(chatReqId, quickReqId)
@@ -520,7 +520,7 @@ final class CoreStressAndBoundaryTortureTests: XCTestCase {
         XCTAssertEqual(msgsAfterFirstRollback.count, 2)
         XCTAssertEqual(msgsAfterFirstRollback[0].id, "hist-1")
         XCTAssertTrue(msgsAfterFirstRollback[1].id.hasPrefix("quick-"))
-        XCTAssertEqual(msgsAfterFirstRollback[1].text, "[查看进度]")
+        XCTAssertEqual(msgsAfterFirstRollback[1].text, "[先汇报进度]")
         XCTAssertTrue(store.actionFeedback.isError)
         XCTAssertTrue(store.actionFeedback.banner?.contains("DSH 当前处于安全隔离待批保护状态") == true)
 
