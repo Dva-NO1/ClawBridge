@@ -1,0 +1,150 @@
+# ClawBridge iOS XcodeGen Specification
+# Preserves on-disk Info.plist and .entitlements files verbatim via INFOPLIST_FILE & CODE_SIGN_ENTITLEMENTS
+# (never using `info:` / `entitlements:` generation blocks that would clobber NSExtension dictionaries).
+# Audited App/Info.plist & Entitlements Contract Keys preserved on disk:
+#   - NSAllowsLocalNetworking / NSLocalNetworkUsageDescription / NSFaceIDUsageDescription
+#   - BGTaskSchedulerPermittedIdentifiers: com.clawbridge.mobile.refresh, com.clawbridge.mobile.sync
+#   - App Group: group.com.clawbridge.mobile
+
+name: ClawBridge
+options:
+  bundleIdPrefix: com.clawbridge
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.2"
+  generateEmptyDirectories: true
+  defaultConfig: Release
+
+packages:
+  ClawBridgeLocal:
+    path: .
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "2.3.2"
+    CURRENT_PROJECT_VERSION: "20302"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+
+targets:
+  ClawBridgeApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - ClawBridgeApp.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clawbridge.mobile
+        PRODUCT_NAME: ClawBridge
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: App/ClawBridgeApp.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    dependencies:
+      - package: ClawBridgeLocal
+        product: ClawBridgeProtocol
+      - package: ClawBridgeLocal
+        product: ClawBridgeSecurity
+      - package: ClawBridgeLocal
+        product: ClawBridgeNet
+      - package: ClawBridgeLocal
+        product: ClawBridgeCore
+      - package: ClawBridgeLocal
+        product: ClawBridgePlatform
+      - package: ClawBridgeLocal
+        product: ClawBridgeUI
+      - target: ClawBridgeShareExtension
+        embed: true
+      - target: ClawBridgeNotificationServiceExtension
+        embed: true
+      - target: ClawBridgeWidgetExtension
+        embed: true
+
+  ClawBridgeShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Extensions/ClawBridgeShareExtension
+        excludes:
+          - Info.plist
+          - ClawBridgeShareExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clawbridge.mobile.share-extension
+        INFOPLIST_FILE: Extensions/ClawBridgeShareExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Extensions/ClawBridgeShareExtension/ClawBridgeShareExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: ClawBridgeLocal
+        product: ClawBridgeProtocol
+      - package: ClawBridgeLocal
+        product: ClawBridgePlatform
+
+  ClawBridgeNotificationServiceExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Extensions/ClawBridgeNotificationServiceExtension
+        excludes:
+          - Info.plist
+          - ClawBridgeNotificationServiceExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clawbridge.mobile.notification-service
+        INFOPLIST_FILE: Extensions/ClawBridgeNotificationServiceExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Extensions/ClawBridgeNotificationServiceExtension/ClawBridgeNotificationServiceExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: ClawBridgeLocal
+        product: ClawBridgeProtocol
+      - package: ClawBridgeLocal
+        product: ClawBridgePlatform
+
+  ClawBridgeWidgetExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Extensions/ClawBridgeWidgetExtension
+        excludes:
+          - Info.plist
+          - ClawBridgeWidgetExtension.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.clawbridge.mobile.widget
+        INFOPLIST_FILE: Extensions/ClawBridgeWidgetExtension/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Extensions/ClawBridgeWidgetExtension/ClawBridgeWidgetExtension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    dependencies:
+      - package: ClawBridgeLocal
+        product: ClawBridgeProtocol
+      - package: ClawBridgeLocal
+        product: ClawBridgePlatform
+
+schemes:
+  ClawBridgeApp:
+    build:
+      targets:
+        ClawBridgeApp: all
+        ClawBridgeShareExtension: all
+        ClawBridgeNotificationServiceExtension: all
+        ClawBridgeWidgetExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release

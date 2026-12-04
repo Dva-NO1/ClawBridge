@@ -54,3 +54,13 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# iOS build artifacts, XcodeGen project & Python audit cache
+ios/.build/
+ios/.build-unsigned-ipa/
+ios/ClawBridge.xcodeproj/
+ios/.swiftpm/
+*.ipa
+*.ipa.sha256
+**/__pycache__/
+*.pyc

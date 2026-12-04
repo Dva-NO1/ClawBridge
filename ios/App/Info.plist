@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh_CN</string>
+    <key>CFBundleDisplayName</key>
+    <string>ClawBridge</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$(PRODUCT_NAME)</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$(MARKETING_VERSION)</string>
+    <key>CFBundleVersion</key>
+    <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+    </dict>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <!-- P1/P2: Formal Background App Refresh & Processing Task Identifiers -->
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>com.clawbridge.mobile.refresh</string>
+        <string>com.clawbridge.mobile.sync</string>
+    </array>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>fetch</string>
+        <string>processing</string>
+        <string>remote-notification</string>
+    </array>
+    <!-- ATS: Allow LAN ws://<lan_ip>:18791 & /healthz while enforcing wss:// on WAN -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <false/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <!-- P6/P7: Privacy & Capability Descriptions -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>用于在同一 Wi-Fi 或有线局域网下发现并直连您的电脑 ClawBridge 桌面桥（UDP 18792 发现与 18791 端口直连）。若拒绝授权，仍可手动输入电脑局域网 IP 直连或使用外网 WSS 中继。</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>在您已设置 4–6 位安全 PIN 的前提下，用于快捷验证并审批桌面端高风险操作。</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>用于从系统相册选择图片并分片上传至电脑当前开发会话。</string>
+    <key>NSCameraUsageDescription</key>
+    <string>用于拍摄图片并上传至电脑当前开发会话。</string>
+    <!-- P5: Expose Documents/Downloads/ClawBridge to iOS Files App -->
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
+    <!-- DeepLink Routing for Notification Actions, ShareExtension & AppIntents -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>com.clawbridge.mobile.deeplink</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>clawbridge</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

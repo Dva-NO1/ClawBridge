@@ -1,0 +1,137 @@
+name: Build Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-unsigned-ipa.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-unsigned-ipa.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  protocol-and-static-audit:
+    name: Protocol Vectors & Static Security Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24 (required by bridge node:sqlite)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install bridge dependencies for live protocol oracle
+        run: npm ci --prefix bridge
+
+      - name: Run cross-platform Protocol v1 & Codable audit (157 golden vectors)
+        run: node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all
+
+      - name: Run 31-point iOS security, idempotency & source audit
+        run: node ios/Verification/E2EHarness/audit-ios-sources.mjs
+
+  build-and-test-ios-unsigned-ipa:
+    name: Simulator XCTest (A-F) & Unsigned Release IPA
+    runs-on: macos-15
+    needs: protocol-and-static-audit
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode & install XcodeGen
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          swift --version
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Verify XcodeGen project generation preserves all 4 Info.plist & entitlements
+        shell: bash
+        run: |
+          set -euo pipefail
+          pushd ios >/dev/null
+          xcodegen generate --spec project.yml
+
+          plutil -lint App/Info.plist
+          plutil -lint App/ClawBridgeApp.entitlements
+          plutil -lint Extensions/ClawBridgeShareExtension/Info.plist
+          plutil -lint Extensions/ClawBridgeNotificationServiceExtension/Info.plist
+          plutil -lint Extensions/ClawBridgeWidgetExtension/Info.plist
+
+          /usr/libexec/PlistBuddy -c "Print :NSAppTransportSecurity:NSAllowsLocalNetworking" App/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" App/Info.plist >/dev/null
+          /usr/libexec/PlistBuddy -c "Print :NSFaceIDUsageDescription" App/Info.plist >/dev/null
+          /usr/libexec/PlistBuddy -c "Print :BGTaskSchedulerPermittedIdentifiers:0" App/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" Extensions/ClawBridgeShareExtension/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" Extensions/ClawBridgeNotificationServiceExtension/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSExtension:NSExtensionPointIdentifier" Extensions/ClawBridgeWidgetExtension/Info.plist
+
+          # Clean temporary .xcodeproj before SwiftPM Simulator test run so xcodebuild resolves Package.swift cleanly
+          rm -rf ClawBridge.xcodeproj
+          popd >/dev/null
+
+      - name: Run all 6 SwiftPM XCTest suites on iOS Simulator (ClawBridgeProtocol..UI)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIM_UDID="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin).get("devices", {})
+          candidates = []
+          for runtime, devs in data.items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devs:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      candidates.append((runtime, d["name"], d["udid"]))
+          if not candidates:
+              sys.exit(1)
+          candidates.sort(key=lambda x: x[0], reverse=True)
+          print(candidates[0][2])
+          ')"
+          echo "Selected iOS Simulator UDID: ${SIM_UDID}"
+          xcrun simctl boot "${SIM_UDID}" || true
+
+          pushd ios >/dev/null
+          xcodebuild test \
+            -scheme ClawBridgeIOS-Package \
+            -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            CODE_SIGNING_ALLOWED=NO
+          popd >/dev/null
+
+      - name: Build and verify unsigned Release .ipa (ClawBridge.app + 3 App Extensions)
+        shell: bash
+        run: bash ios/scripts/build-unsigned-ipa.sh
+
+      - name: Upload unsigned .ipa & SHA-256 checksum artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClawBridge-iOS-v2.3.2-unsigned-ipa
+          path: |
+            dist/ClawBridge-iOS-v2.3.2-unsigned.ipa
+            dist/ClawBridge-iOS-v2.3.2-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 30
