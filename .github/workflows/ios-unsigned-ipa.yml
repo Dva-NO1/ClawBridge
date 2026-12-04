@@ -114,11 +114,15 @@ jobs:
           ')"
           echo "Selected iOS Simulator UDID: ${SIM_UDID}"
           xcrun simctl boot "${SIM_UDID}" || true
+          xcrun simctl bootstatus "${SIM_UDID}" -b
 
           pushd ios >/dev/null
           xcodebuild test \
             -scheme ClawBridgeIOS-Package \
             -destination "platform=iOS Simulator,id=${SIM_UDID}" \
+            -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 30 \
+            -maximum-test-execution-time-allowance 60 \
             CODE_SIGNING_ALLOWED=NO
           popd >/dev/null
 
