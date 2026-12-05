@@ -155,6 +155,7 @@ fun ClawBridgeMainApp(
     val sessions by monitorRepository.sessions.collectAsState()
     val activeDetail by monitorRepository.activeDetail.collectAsState()
     val activeMetrics by monitorRepository.activeMetrics.collectAsState()
+    val activeSymbolManifest by monitorRepository.activeSymbolManifest.collectAsState()
     val previewState by monitorRepository.preview.collectAsState()
     val downloadStatus by monitorRepository.downloadStatus.collectAsState()
     val uploadStatus by monitorRepository.uploadStatus.collectAsState()
@@ -221,6 +222,7 @@ fun ClawBridgeMainApp(
         SessionDetailScreen(
             detail = detail,
             metrics = activeMetrics,
+            symbolManifest = activeSymbolManifest,
             appSettings = appSettings,
             settingsStore = settingsStore,
             desktopOnline = desktopOnline,
@@ -1358,6 +1360,7 @@ internal fun SessionsScreen(
     onOpenSession: (SessionSummaryUi) -> Unit,
     initialViewMode: SessionViewMode = SessionViewMode.TIME,
     initialSearchQuery: String = "",
+    initialSourceFilter: String = "all",
     initialStatusFilter: SessionStatusFilter = SessionStatusFilter.ALL,
     workspaceConfig: WorkspaceConfigState = WorkspaceConfigState(),
     projectCreation: ProjectCreationState = ProjectCreationState(),
@@ -1375,7 +1378,7 @@ internal fun SessionsScreen(
     onRetryDiscover: () -> Unit = {},
 ) {
     var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
-    var sourceFilter by rememberSaveable { mutableStateOf("all") }
+    var sourceFilter by rememberSaveable { mutableStateOf(initialSourceFilter) }
     var statusFilterName by rememberSaveable { mutableStateOf(initialStatusFilter.name) }
     var viewModeName by rememberSaveable { mutableStateOf(initialViewMode.name) }
     var expandedProjects by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -1427,8 +1430,24 @@ internal fun SessionsScreen(
         sessions.map { buildSessionDisplayModel(it) }
     }
 
-    val agyTotal = remember(sessions) { sessions.count { it.source == "antigravity" } }
-    val codexTotal = remember(sessions) { sessions.count { it.source == "codex" } }
+    val agyStat = remember(sessions) {
+        val sub = sessions.filter { it.source == "antigravity" }
+        DesktopSoftwareStat(
+            sourceKey = "antigravity",
+            total = sub.size,
+            running = sub.count { it.status == "running" },
+            waiting = sub.count { it.status == "waiting_approval" },
+        )
+    }
+    val codexStat = remember(sessions) {
+        val sub = sessions.filter { it.source == "codex" }
+        DesktopSoftwareStat(
+            sourceKey = "codex",
+            total = sub.size,
+            running = sub.count { it.status == "running" },
+            waiting = sub.count { it.status == "waiting_approval" },
+        )
+    }
 
     // Status counts reflect currently selected source filter
     val sourceScoped = remember(displayModels, sourceFilter) {
@@ -1575,254 +1594,44 @@ internal fun SessionsScreen(
             HorizontalDivider(color = ClawColors.WarningBorder)
         }
 
-        // Row 0: Youthful New-Project Quick Strip + Active Workspace Root Hint
-        val shortRootDisplay = remember(effectiveProjectsRoot) {
-            val clean = effectiveProjectsRoot.trimEnd('\\', '/')
-            if (clean.contains("Desktop", ignoreCase = true) && clean.contains("Users", ignoreCase = true)) {
-                "C盘桌面 (${clean.substringAfterLast('\\').substringAfterLast('/')})"
-            } else {
-                clean.substringAfterLast('\\').substringAfterLast('/').ifBlank { clean }
+        // Row 0: Compact Workspace Root Strip + New Project CTA
+        SessionsWorkspaceBar(
+            effectiveProjectsRoot = effectiveProjectsRoot,
+            canCreateOnline = connState.paired && connState.desktopOnline,
+            onOpenSettings = onOpenSettings,
+            onNewProjectClick = {
+                onClearProjectError()
+                if (antigravityModels.isEmpty() || codexModels.isEmpty()) onRefreshModels()
+                showCreateDialog = true
             }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = ClawDimens.ScreenPadding, end = ClawDimens.ScreenPadding, top = 8.dp, bottom = 2.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { onOpenSettings() }
-                    .padding(vertical = 4.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.FolderOpen,
-                    contentDescription = null,
-                    tint = ClawColors.Accent,
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "工作区：$shortRootDisplay",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ClawColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (connState.paired && connState.desktopOnline) ClawColors.PrimaryGradientBrush
-                        else Brush.horizontalGradient(listOf(ClawColors.SurfaceElevated, ClawColors.SurfaceElevated))
-                    )
-                    .clickable {
-                        onClearProjectError()
-                        if (antigravityModels.isEmpty() || codexModels.isEmpty()) onRefreshModels()
-                        showCreateDialog = true
-                    }
-                    .testTag("btn_new_project")
-                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CreateNewFolder,
-                        contentDescription = null,
-                        tint = if (connState.paired && connState.desktopOnline) ClawColors.OnPrimary else ClawColors.TextSecondary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "新建项目",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (connState.paired && connState.desktopOnline) ClawColors.OnPrimary else ClawColors.TextSecondary,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
+        )
 
-        // Row 1: Instant Search Bar + Segmented View Switcher (时间 | 项目)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ClawDimens.ScreenPadding, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                color = ClawColors.Surface,
-                shape = RoundedCornerShape(10.dp),
-                border = ClawDimens.HairlineBorder,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(38.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "搜索",
-                        tint = ClawColors.TextMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                text = "搜索标题、项目、模型或内容...",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                color = ClawColors.TextMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                color = ClawColors.TextPrimary
-                            ),
-                            cursorBrush = SolidColor(ClawColors.Primary),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("session_search_input")
-                        )
-                    }
-                    if (searchQuery.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .clickable { searchQuery = "" }
-                                .testTag("session_search_clear"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "清空搜索",
-                                tint = ClawColors.TextSecondary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
+        // Row 1 (Tier 1 HERO): Branded Desktop Software Switcher (反重力 Antigravity / Codex)
+        DesktopSoftwareSelectorBlock(
+            totalSessions = sessions.size,
+            agyStat = agyStat,
+            codexStat = codexStat,
+            selectedSource = sourceFilter,
+            onSelectSource = { sourceFilter = it }
+        )
 
-            // Segmented control: 时间 | 项目
-            Surface(
-                color = ClawColors.Surface,
-                shape = RoundedCornerShape(10.dp),
-                border = ClawDimens.HairlineBorder,
-                modifier = Modifier.height(38.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SegmentedViewTab(
-                        label = "时间",
-                        selected = viewMode == SessionViewMode.TIME,
-                        tag = "view_mode_time",
-                        onClick = { viewModeName = SessionViewMode.TIME.name }
-                    )
-                    SegmentedViewTab(
-                        label = "项目",
-                        selected = viewMode == SessionViewMode.PROJECT,
-                        tag = "view_mode_project",
-                        onClick = { viewModeName = SessionViewMode.PROJECT.name }
-                    )
-                }
-            }
-        }
+        // Row 2: Instant Search Bar + Segmented View Switcher (时间 | 项目)
+        SessionsSearchAndViewBar(
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            viewMode = viewMode,
+            onSelectViewMode = { viewModeName = it.name }
+        )
 
-        // Row 2: Source Filter Pills (全部 / Antigravity / Codex)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = ClawDimens.ScreenPadding),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CompactFilterPill(
-                label = "全部 (${sessions.size})",
-                selected = sourceFilter == "all",
-                tag = "filter_source_all",
-                onClick = { sourceFilter = "all" }
-            )
-            CompactFilterPill(
-                label = "Antigravity ($agyTotal)",
-                selected = sourceFilter == "antigravity",
-                tag = "filter_source_agy",
-                onClick = { sourceFilter = "antigravity" }
-            )
-            CompactFilterPill(
-                label = "Codex ($codexTotal)",
-                selected = sourceFilter == "codex",
-                tag = "filter_source_codex",
-                onClick = { sourceFilter = "codex" }
-            )
-        }
-
-        // Row 3: Status Filter Pills (全部 / 进行中 / 待确认 / 已完成)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = ClawDimens.ScreenPadding, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CompactFilterPill(
-                label = "全部状态",
-                selected = statusFilter == SessionStatusFilter.ALL,
-                subtle = true,
-                tag = "filter_status_all",
-                onClick = { statusFilterName = SessionStatusFilter.ALL.name }
-            )
-            CompactFilterPill(
-                label = if (runningCount > 0) "进行中 $runningCount" else "进行中",
-                selected = statusFilter == SessionStatusFilter.RUNNING,
-                dotColor = if (runningCount > 0) ClawColors.Success else null,
-                subtle = true,
-                tag = "filter_status_running",
-                onClick = { statusFilterName = SessionStatusFilter.RUNNING.name }
-            )
-            CompactFilterPill(
-                label = if (waitingCount > 0) "待确认 $waitingCount" else "待确认",
-                selected = statusFilter == SessionStatusFilter.WAITING,
-                dotColor = if (waitingCount > 0) ClawColors.Warning else null,
-                subtle = true,
-                tag = "filter_status_waiting",
-                onClick = { statusFilterName = SessionStatusFilter.WAITING.name }
-            )
-            CompactFilterPill(
-                label = "已完成 $doneCount",
-                selected = statusFilter == SessionStatusFilter.DONE,
-                subtle = true,
-                tag = "filter_status_done",
-                onClick = { statusFilterName = SessionStatusFilter.DONE.name }
-            )
-        }
+        // Row 3 (Tier 2 SECONDARY): Flat Borderless Inline Status Tabs
+        SessionsStatusFilterStrip(
+            statusFilter = statusFilter,
+            selectedSource = sourceFilter,
+            runningCount = runningCount,
+            waitingCount = waitingCount,
+            doneCount = doneCount,
+            onSelectStatus = { statusFilterName = it.name }
+        )
 
         if (searchQuery.isNotBlank()) {
             Row(
@@ -1945,33 +1754,6 @@ internal fun SessionsScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SegmentedViewTab(
-    label: String,
-    selected: Boolean,
-    tag: String,
-    onClick: () -> Unit,
-) {
-    Surface(
-        color = if (selected) ClawColors.Primary else Color.Transparent,
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .testTag(tag)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = if (selected) ClawColors.OnPrimary else ClawColors.TextSecondary,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-        )
     }
 }
 
@@ -2400,7 +2182,7 @@ private fun CompactSourceBadge(source: String) {
 }
 
 @Composable
-private fun PulsingStatusDot(color: Color, sizeDp: Int = 7) {
+internal fun PulsingStatusDot(color: Color, sizeDp: Int = 7) {
     val transition = rememberInfiniteTransition(label = "pulse")
     val alpha by transition.animateFloat(
         initialValue = 1f,

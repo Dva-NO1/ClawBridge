@@ -47,6 +47,7 @@ import {
   createAntigravityProjectSession,
 } from './antigravity-executor.mjs';
 import { startLocalControlServer } from './local-ipc.mjs';
+import { buildSymbolManifest } from './symbol-manifest.mjs';
 
 const QUICK_COMMAND_TEMPLATES = {
   continue: '继续执行下一步，完成后简要告知结果。',
@@ -651,6 +652,23 @@ export function attachBusinessProtocolRouter({
             approvals: notificationEngine.getPendingApprovalsList(),
           });
           metricsService.setSubscription?.(sessionId, source)?.catch?.(() => {});
+          break;
+        }
+        case 'symbol.manifest.get': {
+          const phoneSub =
+            typeof sessionService.getSubscriptionForPhone === 'function'
+              ? sessionService.getSubscriptionForPhone(senderPhoneId || '__default__')
+              : sessionService.subscription;
+          const sessionId = String(payload?.sessionId || phoneSub?.sessionId || '').trim();
+          const source = String(payload?.source || phoneSub?.source || 'antigravity').trim();
+          const workspacePath = String(payload?.workspacePath || '').trim();
+          const manifest = buildSymbolManifest({
+            sessionId,
+            source,
+            workspacePath,
+            sessionService,
+          });
+          replyToPhone(senderPhoneId, 'symbol.manifest.data', manifest, reqId);
           break;
         }
         case 'model.list.get': {

@@ -90,12 +90,16 @@ class MonitorRepository(
     // Two-layer LRU + disk cache for instant session open while live snapshot syncs
     private val detailCache = SessionDetailCache(appContext, maxEntries = 20)
     private val metricsCache = ConcurrentHashMap<String, SessionMetricsState>()
+    internal val symbolManifestStore = SymbolManifestStore(appContext)
 
     private val _activeDetail = MutableStateFlow<SessionDetailState?>(null)
     val activeDetail: StateFlow<SessionDetailState?> = _activeDetail.asStateFlow()
 
     private val _activeMetrics = MutableStateFlow<SessionMetricsState?>(null)
     val activeMetrics: StateFlow<SessionMetricsState?> = _activeMetrics.asStateFlow()
+
+    private val _activeSymbolManifest = MutableStateFlow(SymbolManifestState())
+    val activeSymbolManifest: StateFlow<SymbolManifestState> = _activeSymbolManifest.asStateFlow()
 
     private val _preview = MutableStateFlow<ArtifactPreviewState?>(null)
     val preview: StateFlow<ArtifactPreviewState?> = _preview.asStateFlow()
@@ -154,6 +158,7 @@ class MonitorRepository(
                             }
                         )
                         requestMetricsSnapshot(open.id, open.source)
+                        requestSymbolManifest(open.id, open.source, open.workspacePath)
                     }
                 }
             }
@@ -437,11 +442,29 @@ class MonitorRepository(
         )
     }
 
+    fun requestSymbolManifest(sessionId: String, source: String, workspacePath: String = "") {
+        socketClient.sendEnvelope(
+            "symbol.manifest.get",
+            buildJsonObject {
+                put("sessionId", JsonPrimitive(sessionId))
+                put("source", JsonPrimitive(source.ifBlank { "antigravity" }))
+                if (workspacePath.isNotBlank()) {
+                    put("workspacePath", JsonPrimitive(workspacePath))
+                }
+            }
+        )
+    }
+
     fun openSession(summary: SessionSummaryUi) {
         val cachedModels = if (summary.source == "codex") _codexModels.value else _antigravityModels.value
         val mKey = "${summary.source.lowercase()}:${summary.id}"
         // Restore per-session cached metrics (never carry over previous session's metrics)
         _activeMetrics.value = metricsCache[mKey]
+        _activeSymbolManifest.value = symbolManifestStore.resolve(
+            sessionId = summary.id,
+            source = summary.source,
+            workspacePath = summary.workspacePath,
+        )
 
         // L1 in-memory instant hit -> 0ms render!
         val memCached = detailCache.getMemory(summary.source, summary.id)
@@ -503,6 +526,7 @@ class MonitorRepository(
             }
         )
         requestMetricsSnapshot(summary.id, summary.source)
+        requestSymbolManifest(summary.id, summary.source, summary.workspacePath)
     }
 
     fun openSessionById(sessionId: String, source: String = "antigravity") {
@@ -759,6 +783,7 @@ class MonitorRepository(
             "metrics.data" -> handleMetricsData(frame.payload)
             "session.list" -> handleSessionList(frame.payload)
             "session.stream" -> handleSessionStream(frame.payload)
+            "symbol.manifest.data" -> handleSymbolManifestData(frame.payload)
             "model.list" -> handleModelList(frame.payload)
             "session.model.ack" -> handleSessionModelAck(frame.payload)
             "projects.config.data" -> handleProjectsConfigData(frame.payload)
@@ -884,6 +909,44 @@ class MonitorRepository(
                 fileName = name,
                 error = "上传失败：$err"
             )
+        }
+    }
+
+    private fun handleSymbolManifestData(p: JsonObject) {
+        val ok = p["ok"]?.jsonPrimitive?.booleanOrNull ?: true
+        if (!ok) return
+
+        val sid = p["sessionId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val src = p["source"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifBlank { "antigravity" }
+        val ws = p["workspacePath"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val fetchedAt = p["fetchedAt"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+        val commands = SymbolManifestStore.parseCandidateArray(p["commands"] as? JsonArray)
+        val skills = SymbolManifestStore.parseCandidateArray(p["skills"] as? JsonArray)
+        val files = (p["files"] as? JsonArray)?.mapNotNull { el ->
+            runCatching { el.jsonPrimitive.contentOrNull?.trim()?.takeIf { it.isNotEmpty() } }.getOrNull()
+        }.orEmpty()
+
+        val saved = symbolManifestStore.saveFromServer(
+            SymbolManifestState(
+                sessionId = sid,
+                source = src,
+                workspacePath = ws,
+                commands = commands,
+                skills = skills,
+                files = files,
+                fetchedAt = fetchedAt,
+                fromCache = false,
+                isDefaultFallback = false,
+            )
+        )
+
+        _activeSymbolManifest.update { cur ->
+            val openSid = _activeDetail.value?.session?.id.orEmpty()
+            if (sid.isBlank() || openSid.isBlank() || sid == openSid || cur.sessionId == sid) {
+                saved
+            } else {
+                cur
+            }
         }
     }
 
@@ -1221,6 +1284,16 @@ class MonitorRepository(
         val sessObj = p["session"] as? JsonObject ?: return
         var parsedSession = parseSessionSummary(sessObj)
         if (cur.session.id != parsedSession.id) return
+        if (parsedSession.workspacePath.isNotBlank() && _activeSymbolManifest.value.workspacePath.isBlank()) {
+            if (_activeSymbolManifest.value.files.isEmpty()) {
+                _activeSymbolManifest.value = symbolManifestStore.resolve(
+                    sessionId = parsedSession.id,
+                    source = parsedSession.source,
+                    workspacePath = parsedSession.workspacePath,
+                )
+            }
+            requestSymbolManifest(parsedSession.id, parsedSession.source, parsedSession.workspacePath)
+        }
 
         // Guard against 500ms in-flight snapshot overwriting an optimistic model switch before session.model.ack
         val activePendingSwitch = pendingModelSwitch

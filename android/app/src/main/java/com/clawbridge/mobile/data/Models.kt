@@ -237,3 +237,40 @@ data class SavedScrollPosition(
     val index: Int,
     val offset: Int,
 )
+
+data class SymbolCandidateItemUi(
+    val name: String,
+    val description: String = "",
+)
+
+data class SymbolManifestState(
+    val sessionId: String = "",
+    val source: String = "antigravity",
+    val workspacePath: String = "",
+    val commands: List<SymbolCandidateItemUi> = DEFAULT_FALLBACK_COMMANDS,
+    val skills: List<SymbolCandidateItemUi> = emptyList(),
+    val files: List<String> = emptyList(),
+    val fetchedAt: Long = 0L,
+    val fromCache: Boolean = false,
+    val isDefaultFallback: Boolean = true,
+) {
+    companion object {
+        val DEFAULT_FALLBACK_COMMANDS: List<SymbolCandidateItemUi> = listOf(
+            SymbolCandidateItemUi("swarm", "以多智能体蜂群模式并行拆解推进复杂任务"),
+            SymbolCandidateItemUi("goal", "将后续内容设为本次目标，持续执行验收直至达成"),
+            SymbolCandidateItemUi("plan", "在动手执行前先制定清晰的分步实施方案"),
+            SymbolCandidateItemUi("grill-me", "通过交互式提问对齐设计决策与关键细节"),
+            SymbolCandidateItemUi("boost", "启用深度思考、多视角权衡与严密验证模式"),
+            SymbolCandidateItemUi("teamwork", "组建多自治智能体团队协作完成大型工程"),
+            SymbolCandidateItemUi("learn", "提炼排错或配置经验并持久化为长期技能规则"),
+            SymbolCandidateItemUi("compact", "压缩并摘要当前会话上下文以释放窗口空间"),
+            SymbolCandidateItemUi("schedule", "设置一次性延时或周期性定时执行的指令"),
+            SymbolCandidateItemUi("automation", "交互式创建后台周期性自动化工作流"),
+            SymbolCandidateItemUi("browser", "调用内置浏览器访问网页与操作 Web 应用"),
+            SymbolCandidateItemUi("plugin", "管理、启用、禁用或创建扩展插件包"),
+            SymbolCandidateItemUi("usage", "查看当前模型配额余量与上下文消耗状态"),
+            SymbolCandidateItemUi("mcp", "查看与管理 MCP 服务连接及可用工具"),
+            SymbolCandidateItemUi("skills", "查看与管理桌面端当前已安装的技能清单"),
+        )
+    }
+}

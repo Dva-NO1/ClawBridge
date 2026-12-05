@@ -1,6 +1,6 @@
 {
   "name": "clawbridge-desktop",
-  "version": "2.1.0",
+  "version": "2.3.4",
   "private": true,
   "type": "module",
   "description": "ClawBridge Desktop Bridge for Antigravity + Codex over WSS Relay",
@@ -10,9 +10,9 @@
     "start": "node --no-warnings src/index.mjs",
     "pair-code": "node --no-warnings src/index.mjs --show-pair-code",
     "re-pair": "node --no-warnings src/index.mjs --trigger-repair",
-    "test:wake": "node --no-warnings src/selftest-wake.mjs",
     "selftest-loopback": "node --no-warnings src/selftest-loopback.mjs",
-    "selftest-multi-phone": "node --no-warnings src/selftest-multi-phone.mjs"
+    "selftest-multi-phone": "node --no-warnings src/selftest-multi-phone.mjs",
+    "selftest-symbol-manifest": "node --no-warnings src/selftest-symbol-manifest.mjs"
   },
   "dependencies": {
     "ws": "^8.18.0"

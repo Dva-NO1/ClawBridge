@@ -17,8 +17,8 @@ android {
         applicationId = "com.clawbridge.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "2.2.2"
+        versionCode = 28
+        versionName = "2.3.4"
     }
 
     signingConfigs {

@@ -17,6 +17,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
@@ -111,18 +113,24 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -142,6 +150,7 @@ import com.clawbridge.mobile.data.SessionMetricsState
 import com.clawbridge.mobile.data.SettingsStore
 import com.clawbridge.mobile.data.StagedAttachmentUi
 import com.clawbridge.mobile.data.SubagentUi
+import com.clawbridge.mobile.data.SymbolManifestState
 import com.clawbridge.mobile.data.UploadStatusState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -159,6 +168,7 @@ import java.util.Locale
 fun SessionDetailScreen(
     detail: SessionDetailState,
     metrics: SessionMetricsState? = null,
+    symbolManifest: SymbolManifestState = SymbolManifestState(),
     initialMetricsExpanded: Boolean = false,
     appSettings: AppSettings,
     settingsStore: SettingsStore?,
@@ -194,10 +204,30 @@ fun SessionDetailScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var subTab by rememberSaveable { mutableIntStateOf(0) }
-    var draftMessage by remember(detail.session.id) {
-        mutableStateOf(settingsStore?.getSessionDraft(detail.session.id).orEmpty())
+    var draftFieldValue by remember(detail.session.id) {
+        val initDraft = settingsStore?.getSessionDraft(detail.session.id).orEmpty()
+        mutableStateOf(TextFieldValue(text = initDraft, selection = TextRange(initDraft.length)))
     }
+    val draftMessage = draftFieldValue.text
     val latestDraft by rememberUpdatedState(draftMessage)
+    val inputFocusRequester = remember { FocusRequester() }
+    var dismissedTriggerSignature by remember(detail.session.id) { mutableStateOf<String?>(null) }
+    val rawSymbolTrigger = remember(draftFieldValue.text, draftFieldValue.selection) {
+        detectActiveSymbolTrigger(draftFieldValue.text, draftFieldValue.selection.end)
+    }
+    LaunchedEffect(rawSymbolTrigger) {
+        if (rawSymbolTrigger == null) {
+            dismissedTriggerSignature = null
+        }
+    }
+    val activeSymbolTrigger = rawSymbolTrigger?.takeIf { it.signature != dismissedTriggerSignature }
+    val symbolSuggestions = remember(activeSymbolTrigger, symbolManifest) {
+        if (activeSymbolTrigger == null) emptyList()
+        else filterSymbolSuggestions(activeSymbolTrigger, symbolManifest)
+    }
+    BackHandler(enabled = activeSymbolTrigger != null) {
+        dismissedTriggerSignature = activeSymbolTrigger?.signature
+    }
     var showModelPicker by remember { mutableStateOf(false) }
     var stagedAttachment by remember(detail.session.id) { mutableStateOf<StagedAttachmentUi?>(null) }
     var freeCopyDialogText by remember { mutableStateOf<String?>(null) }
@@ -470,11 +500,26 @@ fun SessionDetailScreen(
             ChatComposerBottomBar(
                 desktopOnline = desktopOnline,
                 sending = actionFeedback.sending || uploadStatus.active,
-                draft = draftMessage,
+                draftFieldValue = draftFieldValue,
+                inputFocusRequester = inputFocusRequester,
+                activeSymbolTrigger = activeSymbolTrigger,
+                symbolSuggestions = symbolSuggestions,
+                symbolManifest = symbolManifest,
                 stagedAttachment = stagedAttachment,
-                onDraftChange = {
-                    draftMessage = it
-                    settingsStore?.saveSessionDraft(detail.session.id, it)
+                onDraftFieldChange = { next ->
+                    draftFieldValue = next
+                    settingsStore?.saveSessionDraft(detail.session.id, next.text)
+                },
+                onSelectSymbolSuggestion = { suggestion ->
+                    val trig = activeSymbolTrigger ?: return@ChatComposerBottomBar
+                    val updated = applySymbolSuggestion(draftFieldValue, trig, suggestion)
+                    dismissedTriggerSignature = null
+                    draftFieldValue = updated
+                    settingsStore?.saveSessionDraft(detail.session.id, updated.text)
+                    runCatching { inputFocusRequester.requestFocus() }
+                },
+                onDismissSymbolPopup = {
+                    dismissedTriggerSignature = activeSymbolTrigger?.signature
                 },
                 onPickImage = { pickImageLauncher.launch("image/*") },
                 onPickFile = { pickFileLauncher.launch("*/*") },
@@ -516,7 +561,8 @@ fun SessionDetailScreen(
                             forcePin = false
                         ) {
                             stagedAttachment = null
-                            draftMessage = ""
+                            dismissedTriggerSignature = null
+                            draftFieldValue = TextFieldValue("")
                             settingsStore?.clearSessionDraft(detail.session.id)
                             onUploadAttachment(att, true, toSend)
                             scope.launch {
@@ -533,7 +579,8 @@ fun SessionDetailScreen(
                             subtitle = "请输入安全 PIN 后发送消息",
                             forcePin = false
                         ) {
-                            draftMessage = ""
+                            dismissedTriggerSignature = null
+                            draftFieldValue = TextFieldValue("")
                             settingsStore?.clearSessionDraft(detail.session.id)
                             onSendChat(toSend)
                             scope.launch {
@@ -553,6 +600,14 @@ fun SessionDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .testTag("chat_content_area")
+                .pointerInput(activeSymbolTrigger?.signature) {
+                    val sig = activeSymbolTrigger?.signature ?: return@pointerInput
+                    awaitEachGesture {
+                        awaitFirstDown(pass = PointerEventPass.Initial)
+                        dismissedTriggerSignature = sig
+                    }
+                }
         ) {
             if (actionFeedback.banner != null) {
                 Surface(
@@ -1146,9 +1201,15 @@ internal fun formatUsdShort(usd: Double): String {
 private fun ChatComposerBottomBar(
     desktopOnline: Boolean,
     sending: Boolean,
-    draft: String,
+    draftFieldValue: TextFieldValue,
+    inputFocusRequester: FocusRequester,
+    activeSymbolTrigger: ActiveSymbolTrigger?,
+    symbolSuggestions: List<SymbolSuggestionUi>,
+    symbolManifest: SymbolManifestState,
     stagedAttachment: StagedAttachmentUi?,
-    onDraftChange: (String) -> Unit,
+    onDraftFieldChange: (TextFieldValue) -> Unit,
+    onSelectSymbolSuggestion: (SymbolSuggestionUi) -> Unit,
+    onDismissSymbolPopup: () -> Unit,
     onPickImage: () -> Unit,
     onPickFile: () -> Unit,
     onRemoveAttachment: () -> Unit,
@@ -1156,6 +1217,7 @@ private fun ChatComposerBottomBar(
     onQuickCommand: (String, String) -> Unit,
     onSend: () -> Unit,
 ) {
+    val draft = draftFieldValue.text
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1163,6 +1225,18 @@ private fun ChatComposerBottomBar(
             .navigationBarsPadding()
             .imePadding()
     ) {
+        if (activeSymbolTrigger != null) {
+            SymbolAutocompletePopupBar(
+                trigger = activeSymbolTrigger,
+                suggestions = symbolSuggestions,
+                fromCache = symbolManifest.fromCache,
+                isDefaultFallback = symbolManifest.isDefaultFallback,
+                desktopOnline = desktopOnline,
+                onSelectSuggestion = onSelectSymbolSuggestion,
+                onDismiss = onDismissSymbolPopup,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
         HorizontalDivider(color = ClawColors.Border, thickness = 1.dp)
         Column(
             modifier = Modifier
@@ -1182,7 +1256,7 @@ private fun ChatComposerBottomBar(
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = "桌面桥当前离线，回复、传文件与快捷指令已禁用",
+                        text = "桌面桥当前离线，发送、传文件与快捷指令已暂停（草稿自动保存）",
                         style = MaterialTheme.typography.labelSmall,
                         color = ClawColors.Warning
                     )
@@ -1322,24 +1396,29 @@ private fun ChatComposerBottomBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
-                    value = draft,
-                    onValueChange = onDraftChange,
-                    enabled = desktopOnline && !sending,
+                    value = draftFieldValue,
+                    onValueChange = onDraftFieldChange,
+                    enabled = !sending,
                     shape = ClawDimens.PillShape,
                     colors = clawTextFieldColors(),
                     placeholder = {
                         Text(
                             text = when {
-                                !desktopOnline -> "桌面离线，禁止发送"
+                                !desktopOnline -> "桌面离线，可先编辑草稿（输 / $ @ 唤起缓存候选）..."
                                 stagedAttachment != null -> "可补充说明后发送（或点上方仅存电脑）..."
-                                else -> "发送消息给当前会话..."
+                                else -> "发送消息（输入 / 命令 · $ 技能 · @ 文件）..."
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = ClawColors.TextMuted
+                            color = ClawColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     },
                     maxLines = 4,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(inputFocusRequester)
+                        .testTag("chat_composer_input")
                 )
                 Button(
                     onClick = onSend,
@@ -1352,7 +1431,9 @@ private fun ChatComposerBottomBar(
                         disabledContentColor = ClawColors.TextMuted,
                     ),
                     contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("chat_composer_send_btn")
                 ) {
                     if (sending) {
                         CircularProgressIndicator(
