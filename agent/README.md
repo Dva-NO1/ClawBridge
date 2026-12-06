@@ -4,7 +4,7 @@
 
 **通过自建 ClawBridge 中继，远程以纯 JSON CLI / 程序化方式安全驱动 Windows 主机上的 Antigravity IDE —— 零中继改动、零入站端口开放、原生支持 `/swarm` 多智能体与技能透传。**
 
-> 深入架构原理、驱动细节与运维手册请同时参阅：[`./docs/AGENT_EDITION_GUIDE.md`](./docs/AGENT_EDITION_GUIDE.md)
+> 返回仓库首页：[../README.md](../README.md) ｜ VPS 中继部署指南：[../relay/README.md](../relay/README.md) ｜ AI 自动化部署手册：[../docs/AGENT_DEPLOY.md](../docs/AGENT_DEPLOY.md) ｜ 深入架构原理与运维手册：[./docs/AGENT_EDITION_GUIDE.md](./docs/AGENT_EDITION_GUIDE.md)
 
 ---
 
@@ -50,18 +50,26 @@
 
 ### 2.2 Host 安装与配对（Windows 被控端）
 
-1. 在 Windows 主机获取本仓库并进入目录：
+1. 在 Windows 主机获取本仓库并进入 `agent/` 子目录（若将 `agent/` 单独复制到了其他目录，进入对应目录即可）：
 
 ```powershell
-cd "C:\Users\<your-user>\clawbridge-agent"
+git clone https://github.com/Dva-NO1/ClawBridge.git
+cd ClawBridge\agent
 ```
 
 2. 一键安装依赖、向中继注册独立双令牌配对，并安装静默开机自启计划任务 `ClawBridgeAgentHost`：
 
 ```powershell
+# A. 若使用正规域名证书中继：
 powershell -ExecutionPolicy Bypass -File .\scripts\install-agent-service.ps1 `
   -RelayUrl "wss://relay.example.com" `
   -WorkspaceRoot "$env:USERPROFILE\Desktop\AntigravityProjects"
+
+# B. 若使用 relay/deploy/deploy.sh 默认免域名公网 IPv4 自签 TLS 中继，附加 -TrustSelfSigned：
+powershell -ExecutionPolicy Bypass -File .\scripts\install-agent-service.ps1 `
+  -RelayUrl "wss://203.0.113.10:8443" `
+  -WorkspaceRoot "$env:USERPROFILE\Desktop\AntigravityProjects" `
+  -TrustSelfSigned
 ```
 
 > 若未传入 `-RelayUrl`，脚本会读取环境变量 `$env:CLAWBRIDGE_AGENT_RELAY_URL`；两者皆为空时会报错中止。
@@ -95,12 +103,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-agent-service.ps1 -
 
 ### 2.3 Caller 安装与凭证配置（外部调用端）
 
-1. 在外部机器（云服务器、容器或本地控制端）部署依赖：
+1. 在外部机器（云服务器、AI Agent 容器或本地控制端）拉取仓库并安装依赖（仅依赖 `ws` 一个轻量包）：
 
 ```bash
-cd clawbridge-agent
+git clone https://github.com/Dva-NO1/ClawBridge.git
+cd ClawBridge/agent
 npm install --omit=dev
-# 可选：链接为全局命令 `clawbridge-agent`
+# 可选：链接为系统全局命令 `clawbridge-agent`
 # npm link
 ```
 
@@ -151,6 +160,40 @@ export CLAWBRIDGE_CALLER_ID="agent-cli-01"
 ```bash
 node ./cli/clawbridge-agent.mjs status --pretty
 ```
+
+---
+
+### 2.4 凭证文件与环境变量逐项说明（Host 端 + Caller 端全量对照）
+
+#### A. Windows 电脑端 Host 配置文件（`%APPDATA%\clawbridge-agent\config.json`）与环境变量
+
+| JSON 字段名 | 对应覆盖环境变量 | 默认值 | 详细说明 |
+| :--- | :--- | :--- | :--- |
+| `relayUrl` | `CLAWBRIDGE_AGENT_RELAY_URL` | 必填（无硬编码默认服务器） | 外网中继地址（如 `wss://203.0.113.10:8443` 或 `wss://relay.yourdomain.com`）。自动将 `https://` 规范化为 `wss://`。 |
+| `hostToken` | `CLAWBRIDGE_AGENT_HOST_TOKEN` | `install-agent-service.ps1` 自动签发 | `cbhost1_` 开头的本机专用令牌（内含 `hostDeviceId`、`hostDeviceToken` 与 `callerSecretSha256`）。不可用于 Caller 端。 |
+| `hostDeviceId` | *(从 `hostToken` 解析)* | `ag-host-<uuid>` | 本机在中继上注册的独立 Bridge 设备 ID（与手机版 `ClawBridge` 的设备 ID 完全隔离）。 |
+| `hostDeviceToken` | *(从 `hostToken` 解析)* | 64 位十六进制随机串 | 中继签发给本机 Host 的连接鉴权密钥（中继侧仅存其 SHA-256 哈希）。 |
+| `callerDeviceId` | — | `ag-caller-<uuid>` | 与本机绑定的外部调用端设备 ID 记录。 |
+| `callerSecretSha256` | *(从 `hostToken` 解析)* | 64 位十六进制 SHA-256 | 外部调用端应用层密钥 `appSecret` 的 SHA-256 摘要，Host 在每条请求到达时执行常量时间校验。 |
+| `workspaceRootDir` | `CLAWBRIDGE_AGENT_WORKSPACE_ROOT` | `%USERPROFILE%\Desktop\AntigravityProjects` | 受管工作区沙箱根目录。`projects create` 与 `projects delete` **只允许操作该目录之下的子目录**，严禁越界。 |
+| `antigravityExePath` | `CLAWBRIDGE_ANTIGRAVITY_EXE` | `%LOCALAPPDATA%\Programs\antigravity\Antigravity.exe` | 本机 Antigravity 主程序路径；当检测到 Antigravity 未运行时，Host 会自动后台拉起该程序。 |
+| `trustSelfSigned` | `CLAWBRIDGE_AGENT_TRUST_SELF_SIGNED=1` | `false` | 连接 `deploy.sh` 免域名公网 IP 自签 TLS 证书中继时设为 `true`；正规域名证书保持 `false`。 |
+| `launchTimeoutMs` | — | `45000` | 自动拉起 `Antigravity.exe` 后等待本地 Hub 就绪的最大超时毫秒数（45 秒）。 |
+| `maxTaskRuntimeMs` | — | `7200000` | 单个任务最长允许执行时间（默认 2 小时，超时自动调用 `CancelCascadeInvocation` 中止并标记失败）。 |
+| *(目录位置)* | `CLAWBRIDGE_AGENT_DATA_DIR` | `%APPDATA%\clawbridge-agent` | 指定 Host 配置文件、`tasks.json`、`recycle-bin\` 与 `logs\` 的根目录。 |
+
+#### B. 外部调用端 Caller 凭证文件（`~/.clawbridge-agent/caller.json`）与环境变量
+
+> Windows Host 执行完安装脚本后，会在 `%APPDATA%\clawbridge-agent\caller-credentials.json` 自动生成一份可直接复制到外部云主机保存为 `~/.clawbridge-agent/caller.json` 的凭证文件。
+
+| JSON 字段名 | 对应环境变量 | 对应 CLI 参数 | 默认值与说明 |
+| :--- | :--- | :--- | :--- |
+| `relayUrl` | `CLAWBRIDGE_AGENT_RELAY_URL` | `--relay <url>` | **必填**。与 Windows Host 连接的同一个中继地址。 |
+| `callerToken`（或 `token`） | `CLAWBRIDGE_AGENT_TOKEN` | `--token <cbag1_...>` | **必填**。`cbag1_` 开头的外部调用端专用令牌（内含 `callerDeviceId`、`callerDeviceToken` 与 256-bit `appSecret`）。请妥善保密，泄露时在 Host 执行 `-RotateTokens` 即可立即作废。 |
+| `callerId` | `CLAWBRIDGE_CALLER_ID` | `--caller-id <id>` | 默认 `cli-<主机名>`。调用方身份标识，会原样记录到电脑端 `logs/commands.jsonl` 与删除审计 `deletedBy` 字段，方便区分多台云端 Agent。 |
+| `timeoutMs` | `CLAWBRIDGE_AGENT_TIMEOUT_MS` | `--timeout <ms>` | 默认 `65000`（最低 `3000`）。单次 CLI RPC 请求等待响应的最大毫秒数（`task send` 异步秒回，不会受任务长耗时阻塞）。 |
+| `trustSelfSigned` | `CLAWBRIDGE_AGENT_TRUST_SELF_SIGNED=1` | `--trust-self-signed` | 默认 `false`。当连接免域名自签 IP 证书中继（如 `wss://203.0.113.10:8443`）时设为 `true`。 |
+| *(配置文件路径)* | `CLAWBRIDGE_CALLER_CONFIG` | — | 显式指定 Caller JSON 凭证文件路径（未设时默认读 `~/.clawbridge-agent/caller.json`）。 |
 
 ---
 
@@ -683,6 +726,81 @@ node ./cli/clawbridge-agent.mjs task send \
 
 ---
 
+### 4.3 AI 助手（如 Claude Code / Codex / Muse / 云端 Agent）自动派发任务标准范式
+
+外部 AI 助手在驱动本工具时，**严禁在单条命令上死等任务跑完**，应遵循「检查在线 → 创建/确认项目 → 异步 `task send` 拿 `taskId` → 每 5 秒 `task status` 轮询 → `task output` 取回回复与变更文件清单」五步标准闭环。
+
+#### 范例一：Shell 脚本自动化派活与轮询回收（可直接供 AI Agent 执行）
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+CLI="node /path/to/ClawBridge/agent/cli/clawbridge-agent.mjs"
+
+# 1. 检查电脑在线且 Antigravity 已登录（退出码非 0 直接中止）
+$CLI status >/dev/null
+
+# 2. 创建项目（若项目已存在可忽略退出码 7 或先查 projects list）
+$CLI projects create --name auto-task-demo || true
+
+# 3. 异步派发任务，提取返回的 taskId
+SEND_JSON="$($CLI task send --project auto-task-demo --prompt-file ./task-spec.md)"
+TASK_ID="$(node -e 'console.log(JSON.parse(process.argv[1]).data.taskId)' "$SEND_JSON")"
+echo "Dispatched taskId=${TASK_ID}"
+
+# 4. 每 5 秒轮询一次状态（避免触发中继每分钟 20 次新连接频控）
+while true; do
+  sleep 5
+  STATUS_JSON="$($CLI task status --id "$TASK_ID")"
+  STATE="$(node -e 'console.log(JSON.parse(process.argv[1]).data.status)' "$STATUS_JSON")"
+  STEPS="$(node -e 'console.log(JSON.parse(process.argv[1]).data.stepCount)' "$STATUS_JSON")"
+  echo "[poll] status=${STATE} stepCount=${STEPS}"
+
+  if [[ "$STATE" == "completed" || "$STATE" == "failed" || "$STATE" == "cancelled" ]]; then
+    break
+  fi
+  if [[ "$STATE" == "waiting_approval" ]]; then
+    echo "Warning: Remote Antigravity is waiting for manual approval modal on desktop!" >&2
+  fi
+done
+
+# 5. 取回最终回复与 SHA-256 变更文件列表（若任务失败，此步退出码为 8 并输出具体 error）
+$CLI task output --id "$TASK_ID" --pretty
+```
+
+#### 范例二：Python 调用封装（供 Python Agent / MCP Server 集成）
+
+```python
+import json, subprocess, time
+
+CLI_CMD = ["node", "/path/to/ClawBridge/agent/cli/clawbridge-agent.mjs"]
+
+def call_agent_cli(*args: str) -> dict:
+    proc = subprocess.run([*CLI_CMD, *args], capture_output=True, text=True)
+    payload = json.loads(proc.stdout)
+    if proc.returncode != 0 or not payload.get("ok"):
+        raise RuntimeError(f"CLI error (exit={proc.returncode}): {payload.get('error')}")
+    return payload["data"]
+
+# 1. 检查状态 -> 2. 派发任务 -> 3. 轮询完成 -> 4. 读取产出
+status = call_agent_cli("status")
+sent = call_agent_cli("task", "send", "--project", "demo-app", "--prompt", "编写单元测试并运行验证")
+task_id = sent["taskId"]
+
+while True:
+    time.sleep(5)
+    st = call_agent_cli("task", "status", "--id", task_id)
+    if st["status"] in ("completed", "failed", "cancelled"):
+        break
+
+result = call_agent_cli("task", "output", "--id", task_id)
+print("Antigravity 回复:", result["replyText"])
+print("新增/修改文件:", result["filesChanged"])
+```
+
+---
+
 ## 5. 安全说明
 
 1. **双令牌与端到端应用密钥模型**：
@@ -741,10 +859,10 @@ node ./scripts/selftest-e2e.mjs --external
 
 ---
 
-## 7. 目录结构
+## 7. 目录结构（位于主仓库 `agent/` 目录）
 
 ```text
-clawbridge-agent/
+agent/
 ├── cli/
 │   └── clawbridge-agent.mjs          # 外部 AI Agent 调用端 CLI（纯 JSON I/O + 确定性退出码）
 ├── docs/
@@ -779,6 +897,21 @@ clawbridge-agent/
 
 ---
 
-## 8. 许可证
+## 8. 常见问题与排查
+
+| 现象 / 退出码 | 常见原因 | 排查与解决方法 |
+| :--- | :--- | :--- |
+| **`MISSING_CONFIG`（退出码 `2`）** | 未配置 `CLAWBRIDGE_AGENT_RELAY_URL` 或 `CLAWBRIDGE_AGENT_TOKEN`，且 `~/.clawbridge-agent/caller.json` 不存在 | 检查环境变量是否 `export`，或把 Windows 上生成的 `%APPDATA%\clawbridge-agent\caller-credentials.json` 复制到调用端 `~/.clawbridge-agent/caller.json`。 |
+| **`AUTH_FAILED`（退出码 `3`）** | ① 误把 `cbhost1_...`（Host 令牌）填给了 Caller；<br>② Host 执行过 `-RotateTokens` 导致旧 `cbag1_...` 令牌失效；<br>③ 中继重启时丢失了未持久化的临时状态 | 重新从 Windows Host 的 `%APPDATA%\clawbridge-agent\caller-credentials.json` 复制最新 `callerToken`（以 `cbag1_` 开头）；若仍报错，在 Windows 执行 `install-agent-service.ps1 -RelayUrl ... -RotateTokens` 重新配对。 |
+| **`RELAY_CONNECT_FAILED` / `self-signed certificate`（退出码 `4`）** | ① VPS 防火墙未放行中继端口；<br>② 中继使用 `deploy.sh` 免域名自签 IP 证书，但调用端未开启自签信任 | ① 在调用端执行 `curl -vk https://<中继地址>/healthz` 验证连通性；<br>② 若中继是公网 IP 自签证书，Host 安装时加 `-TrustSelfSigned`，Caller 设置 `CLAWBRIDGE_AGENT_TRUST_SELF_SIGNED=1`（或 `caller.json` 设 `"trustSelfSigned": true`）。 |
+| **轮询时偶发 `429 Too Many Requests`（退出码 `4`）** | 轮询间隔过短（如 `< 2s`），触发了中继单 IP 每分钟 20 次连接上限 | 将 `task status` 轮询间隔调至 **`>= 4 秒`**，或在 VPS `/etc/clawbridge-relay/relay.env` 中增大 `RELAY_MAX_CONN_PER_MIN_PER_IP=120`。 |
+| **`HOST_OFFLINE`（退出码 `5`）** | Windows 电脑关机/休眠，或本机 `ClawBridgeAgentHost` 计划任务未运行 | 在 Windows PowerShell 运行 `Get-ScheduledTask -TaskName "ClawBridgeAgentHost"` 检查状态，并查看 `%APPDATA%\clawbridge-agent\logs\service.log` 最后几行连接日志。 |
+| **`ANTIGRAVITY_NOT_LOGGED_IN`（退出码 `6`）** | 电脑上的 Antigravity IDE 未登录账号或 Google OAuth 登录态已过期 | 在电脑桌面打开 Antigravity IDE 完成一次账号登录，无需重启 `ClawBridgeAgentHost` 即可立即恢复。 |
+| **`WORKSPACE_PATH_FORBIDDEN` / `PROJECT_BUSY`（退出码 `7`）** | 试图在 `workspaceRootDir` 之外新建/删除项目，或删除尚有运行中任务的项目 | 检查 `status` 返回的 `workspaceRootDir`；删除忙碌项目前先执行 `task cancel --id <activeTaskId>`。 |
+| **`ANTIGRAVITY_MODAL_BLOCKED` / `waiting_approval`（退出码 `8`）** | 任务在桌面端触发了需要人工点击确认的系统/权限弹窗 | 在桌面查看 Antigravity 窗口处理弹窗，或调用 `task cancel --id <taskId>` 取消该任务并在提示词中约束在工作区内操作。 |
+
+---
+
+## 9. 许可证
 
 本项目基于 [MIT License](./LICENSE) 开源发布。

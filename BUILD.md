@@ -1,6 +1,6 @@
 # 构建与打包指南 (BUILD.md)
 
-本文档说明如何在全新环境中分别构建 **中继服务 (`relay/`)**、**Windows 桌面桥 (`bridge/`)** 与 **Android 客户端 (`android/`)**。
+本文档说明如何在全新环境中分别构建 **中继服务 (`relay/`)**、**Windows 桌面桥 (`bridge/`)**、**Android 客户端 (`android/`)** 与 **Agent 版 (`agent/`)**。
 
 ---
 
@@ -149,3 +149,24 @@ cd android
 ./gradlew testDebugUnitTest --no-daemon
 ```
 > 注：如在 Windows 下路径包含中文导致 AAPT2 报错，可将 `android/` 映射到纯 ASCII 路径（或将仓库克隆至纯英文目录如 `C:\dev\ClawBridge`）后再执行 Gradle 构建。
+
+---
+
+## 4. Agent 版 (`agent/`)
+
+### 环境要求
+- **Windows Host 端**：Windows 10/11、Node.js ≥ 22.5（依赖内置 `node:sqlite`）
+- **外部 CLI 调用端**：Windows / Linux / macOS、Node.js ≥ 20
+
+### 安装依赖与离线 Mock 自测
+
+```bash
+cd agent
+npm install
+npm run selftest:mock
+# 预期末尾输出：MOCK_SELFTEST_PASSED
+```
+
+### Windows Host 一键安装与配对
+
+详见 [agent/README.md](./agent/README.md) 与 [docs/AGENT_DEPLOY.md](./docs/AGENT_DEPLOY.md)。

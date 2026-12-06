@@ -25,6 +25,7 @@ EMAIL=""
 PORT=""
 HOST=""
 PROXY="auto"
+REGEN_CERT=0
 INSTALL_DIR="/opt/clawbridge-relay"
 STATE_DIR="/var/lib/clawbridge-relay"
 ENV_DIR="/etc/clawbridge-relay"
@@ -40,6 +41,7 @@ while [[ $# -gt 0 ]]; do
     --port)   PORT="$2"; shift 2 ;;
     --host)   HOST="$2"; shift 2 ;;
     --proxy)  PROXY="$2"; shift 2 ;;
+    --regen-cert) REGEN_CERT=1; shift ;;
     -h|--help)
       sed -n '2,20p' "$0"
       exit 0
@@ -139,11 +141,21 @@ cp -f "${RELAY_ROOT}/src/"*.mjs "${INSTALL_DIR}/src/"
 cp -f "${RELAY_ROOT}/deploy/"* "${INSTALL_DIR}/deploy/"
 
 if [[ "${PROXY}" == "ip-tls" ]]; then
-  echo "      Generating 10-year self-signed TLS certificate for IP ${PUBLIC_IP}..."
   mkdir -p "${TLS_DIR}"
   chmod 700 "${TLS_DIR}"
-  OPENSSL_CNF="${TLS_DIR}/openssl-ip.cnf"
-  cat > "${OPENSSL_CNF}" <<EOF
+  REUSE_EXISTING_CERT=0
+  if [[ "${REGEN_CERT}" -eq 0 && -s "${TLS_DIR}/cert.pem" && -s "${TLS_DIR}/key.pem" ]]; then
+    if openssl x509 -in "${TLS_DIR}/cert.pem" -noout -ext subjectAltName 2>/dev/null | grep -q "IP Address:${PUBLIC_IP}\b"; then
+      REUSE_EXISTING_CERT=1
+    fi
+  fi
+
+  if [[ "${REUSE_EXISTING_CERT}" -eq 1 ]]; then
+    echo "      [Idempotent] Reusing existing TLS certificate for IP ${PUBLIC_IP} (pass --regen-cert to rotate)."
+  else
+    echo "      Generating 10-year self-signed TLS certificate for IP ${PUBLIC_IP}..."
+    OPENSSL_CNF="${TLS_DIR}/openssl-ip.cnf"
+    cat > "${OPENSSL_CNF}" <<EOF
 [req]
 default_bits = 2048
 prompt = no
@@ -165,11 +177,12 @@ subjectAltName = @alt_names
 IP.1 = ${PUBLIC_IP}
 IP.2 = 127.0.0.1
 EOF
-  openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
-    -keyout "${TLS_DIR}/key.pem" \
-    -out "${TLS_DIR}/cert.pem" \
-    -config "${OPENSSL_CNF}" >/dev/null 2>&1
-  chmod 600 "${TLS_DIR}/key.pem" "${TLS_DIR}/cert.pem"
+    openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+      -keyout "${TLS_DIR}/key.pem" \
+      -out "${TLS_DIR}/cert.pem" \
+      -config "${OPENSSL_CNF}" >/dev/null 2>&1
+    chmod 600 "${TLS_DIR}/key.pem" "${TLS_DIR}/cert.pem"
+  fi
   CERT_FINGERPRINT="$(openssl x509 -in "${TLS_DIR}/cert.pem" -noout -fingerprint -sha256 | sed 's/^.*=//')"
 
   cat > "${ENV_DIR}/relay.env" <<EOF
@@ -251,7 +264,7 @@ EOF
 
   if [[ -n "${EMAIL}" ]]; then
     echo "      Requesting Let's Encrypt TLS certificate via Certbot for ${DOMAIN}..."
-    certbot --nginx -d "${DOMAIN}" --email "${EMAIL}" --agree-tos --non-interactive --redirect
+    certbot --nginx -d "${DOMAIN}" --email "${EMAIL}" --agree-tos --non-interactive --keep-until-expiring --redirect
     systemctl enable certbot.timer >/dev/null 2>&1 || true
     echo "      HTTPS/WSS ready: wss://${DOMAIN}"
   else

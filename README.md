@@ -10,6 +10,21 @@ ClawBridge 由三部分组成：**自建中继服务（`relay/`，仅外网跨�
 
 ---
 
+## 三个版本怎么选
+
+ClawBridge 提供面向**人类手机远程控制**与面向**外部 AI Agent 编程调用**的两套客户端体系，并共用同一套自建轻量 WSS 中继服务（`relay/`）。按你的使用场景直接进入对应手册即可：
+
+| 版本 / 组件 | 仓库目录 | 适合谁 / 典型场景 | 详细使用手册（含前置条件、全命令、配置项与排障） |
+| :--- | :--- | :--- | :--- |
+| **Android 手机端** | [`android/`](./android/) | 想在安卓手机上随时查看电脑 Antigravity / Codex 会话、发消息/图片/文件、切模型、锁屏 PIN 审批的人类用户（需搭配电脑端 `bridge/`） | **[android/README.md](./android/README.md)** |
+| **Windows 电脑端（桌面桥）** | [`bridge/`](./bridge/) | 手机版的 Windows 被控端：静默常驻系统托盘，同时提供同一 Wi-Fi「`18791` 内网直连」与跨网「WSS 外网中继」双通道（人类手机远程必装） | **[bridge/README.md](./bridge/README.md)** |
+| **Agent 版（Host + CLI）** | [`agent/`](./agent/) | 想让云端或本地的另一个 AI Agent（如 Muse / Claude Code / 自动化流水线）通过纯 JSON CLI 远程在电脑新建项目、派发 Antigravity 任务、轮询进度并取回产出的开发者或 AI 助手（无需手机参与） | **[agent/README.md](./agent/README.md)** · **[CLI 深入指南](./agent/docs/AGENT_EDITION_GUIDE.md)** |
+
+- **🌐 跨网中继服务部署（[`relay/`](./relay/)）**：手机 5G/异地 Wi-Fi 外网远程与 Agent 版跨网调用共用同一套轻量中继（纯局域网同一 Wi-Fi 使用手机版可免装）。VPS 环境要求、免域名 IP 直连 / 域名证书部署、端口放行与各端填法详见 **[relay/README.md](./relay/README.md)**。
+- **🤖 给 AI Agent 用的一键部署手册**：如果你把本仓库直接交给一个能读写文件、能跑终端命令的 AI Agent 自动完成全套部署，请直接让它按 **[docs/AGENT_DEPLOY.md](./docs/AGENT_DEPLOY.md)** 执行（含各端环境检查命令、幂等一键脚本、每步机器可判定的成功标准与失败排障路径）。
+
+---
+
 ## Agent 版（ClawBridge Agent Edition）
 
 这是 **ClawBridge 的 Agent 版**：让 AI 助手（如 Muse）通过同一套中继协议直接向电脑端的 Antigravity 下发任务（查看项目、发送任务、读取结果），无需手机参与。
@@ -77,33 +92,65 @@ ClawBridge 由三部分组成：**自建中继服务（`relay/`，仅外网跨�
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 仓库目录结构
+## 仓库结构
 
 ```text
-ClawBridge-OSS/
-├── relay/                        # 自建 WSS 中继服务 (Node.js)
-│   ├── src/server.mjs            # 中继主程序
+ClawBridge/
+├── android/                      # [手机版 · 客户端] Android 原生 App (Kotlin + Jetpack Compose)
+│   ├── README.md                 # Android 手机端详细安装、配对与内外网设置手册
+│   ├── app/src/main/             # 客户端源码 (UI、WebSocket 双通道、Keystore、前台保活服务)
+│   ├── app/src/test/             # Robolectric Compose 单元测试与 UI 审计测试
+│   └── keystore.properties.example
+├── bridge/                       # [手机版 · 电脑端] Windows 桌面桥与静默托盘控制台
+│   ├── README.md                 # Windows 桌面桥详细安装、配置、自启与多手机配对手册
+│   ├── src/                      # 15 个核心桥模块 (Antigravity/Codex 驱动、双通道服务) + selftest-loopback.mjs
+│   ├── desktop-gui/              # C# WPF 托盘控制台 (ClawBridgeDesktop.exe) + Windows 安装程序源码
+│   ├── scripts/                  # 幂等一键安装自启 (install-bridge.ps1) / 卸载 (uninstall-bridge.ps1) / 打包 setup.exe
+│   └── config.example.json       # %APPDATA%\clawbridge\config.json 配置模板
+├── agent/                        # [Agent 版 · Host + CLI] 供外部 AI Agent 远程驱动本机 Antigravity
+│   ├── README.md                 # Agent 版安装配置、凭证/环境变量逐项说明与常用命令手册
+│   ├── host/                     # Windows 本机常驻服务 (ClawBridgeAgentHost，ConnectRPC 驱动 + 沙箱 + 审计)
+│   ├── cli/                      # 外部 AI Agent 调用端命令行工具 (clawbridge-agent.mjs，纯 JSON 输出)
+│   ├── shared/                   # 双端独立令牌编解码 (cbhost1_ / cbag1_)、错误码与 DoH 解析
+│   ├── scripts/                  # 幂等一键安装 (install-agent-service.ps1) / 卸载 / 配对签发 / Mock 与 E2E 自测
+│   ├── docs/AGENT_EDITION_GUIDE.md # Agent 版架构细节、完整 CLI JSON Schema 与运维参考
+│   ├── config.example.json       # %APPDATA%\clawbridge-agent\config.json 配置模板
+│   └── .env.example              # Agent 版环境变量模板
+├── relay/                        # [共用中继] 自建轻量 WSS 中继服务 (Node.js，手机跨网与 Agent 版共用)
+│   ├── README.md                 # VPS 中继部署、端口与域名/IP-TLS 配置、验证与排障手册
+│   ├── src/server.mjs            # 中继主程序 (Protocol v1 设备鉴权、一次性配对、帧透传与离线缓冲)
 │   ├── src/selftest.mjs          # 中继协议单元测试
-│   ├── deploy/deploy.sh          # Ubuntu/Debian 一键部署脚本 (systemd + Nginx + Certbot)
+│   ├── deploy/deploy.sh          # Ubuntu/Debian 幂等一键部署脚本 (支持免域名 IP 自签 TLS / Nginx / Caddy)
 │   ├── deploy/clawbridge-relay.service
 │   ├── deploy/nginx-relay.conf.example
 │   ├── deploy/Caddyfile.example
-│   └── .env.example
-├── bridge/                       # Windows 桌面桥与静默托盘控制台
-│   ├── src/                      # 15 个核心桥模块 + selftest-loopback.mjs
-│   ├── desktop-gui/              # C# WPF 托盘控制台 + Windows 安装程序源码
-│   ├── scripts/                  # 安装自启 / 编译托盘 / 打包 setup.exe / 启动 CDP 脚本
-│   └── config.example.json
-├── android/                      # Android 客户端 (Kotlin + Jetpack Compose)
-│   ├── app/src/main/             # 客户端源码
-│   ├── app/src/test/             # Robolectric Compose 单元测试与 UI 审计测试
-│   └── keystore.properties.example
-├── docs/                         # 开发流程、架构文档、中继迁移与脱敏报告
-├── design-system/clawbridge/     # 统一深色设计规范 (MASTER.md)
-├── BUILD.md                      # 干净环境全端构建指南
+│   └── .env.example              # /etc/clawbridge-relay/relay.env 环境变量模板
+├── docs/                         # 跨端部署、架构设计、中继迁移与脱敏文档
+│   ├── AGENT_DEPLOY.md           # 面向 AI Agent 的结构化一键部署手册 (含判据与排障路径)
+│   ├── DEVELOPMENT_GUIDE.md      # 项目里程碑与全功能演进文档
+│   ├── DUAL_MODE_DESIGN.md       # 内网直连 / 外网中继双模式连接架构设计
+│   ├── RELAY_MIGRATION.md        # 零硬编码更换中继服务器与真机验收清单
+│   └── SANITIZATION_REPORT.md    # 开源发布脱敏自查报告
+├── design-system/clawbridge/     # 统一深色 UI 设计规范 (MASTER.md)
+├── persona.md                    # 桌面桥可选加载的默认会话角色提示词文件 (由 bridge/src/claw-config.mjs 引用)
+├── BUILD.md                      # 干净环境全端 (Android / Bridge / Relay / Agent) 从源码构建指南
+├── CHANGELOG.md                  # 版本发布与功能/修复更新日志
 ├── LICENSE                       # MIT License
 └── THIRD_PARTY_NOTICES.md        # 第三方开源声明
 ```
+
+### 各目录与根文件职责对照表
+
+| 目录 / 文件 | 所属版本 | 存放内容与作用 |
+| :--- | :--- | :--- |
+| [`android/`](./android/) | **Android 手机端** | Kotlin + Jetpack Compose 原生安卓客户端源码、Gradle 构建配置与 Robolectric 单元测试；编译产物为手机安装的 APK。 |
+| [`bridge/`](./bridge/) | **Windows 电脑端（手机版被控端）** | 供手机连接的 Windows 桌面桥（Node.js 核心服务 + C# WPF 托盘程序 `ClawBridgeDesktop.exe` + 计划任务一键安装/卸载脚本），负责同时对接本地 Antigravity 与 Codex CLI。 |
+| [`agent/`](./agent/) | **Agent 版（电脑端 Host + 外部调用端 CLI）** | 供外部 AI Agent 远程操控本机 Antigravity 的独立套件：`agent/host/` 运行在 Windows 电脑后台（`ClawBridgeAgentHost`），`agent/cli/` 部署在云端/外部机器供 AI Agent 通过 JSON CLI 下发项目与任务指令。 |
+| [`relay/`](./relay/) | **VPS 中继服务（手机版跨网 + Agent 版共用）** | 部署在公网 Linux VPS 上的轻量 WSS 转发服务及 `deploy.sh` 幂等一键部署脚本；仅负责 SHA-256 令牌鉴权、6 位配对码交换与按 `pairId` 隔离转发，不存储明文聊天记录，手机通道与 Agent 通道并行互不干扰。 |
+| [`docs/`](./docs/) | **通用文档** | 存放面向 AI Agent 的一键自动部署手册（[`AGENT_DEPLOY.md`](./docs/AGENT_DEPLOY.md)）、双通道架构设计、中继迁移指南与开源脱敏报告。 |
+| [`design-system/`](./design-system/clawbridge/MASTER.md) | **Android 手机端设计规范** | 定义移动端色彩 Token、卡片层级、排版与交互规范（`MASTER.md`）。 |
+| [`persona.md`](./persona.md) | **Windows 电脑端辅助配置** | 桌面桥可选注入的会话人设提示词模板（保持在仓库根目录以兼容 `bridge/src/claw-config.mjs` 默认相对路径解析）。 |
+| [`BUILD.md`](./BUILD.md) / [`CHANGELOG.md`](./CHANGELOG.md) | **全仓库通用** | 干净机器从零编译四端代码的构建手册，以及各版本演进记录。 |
 
 ---
 
@@ -223,6 +270,17 @@ cd android
 ---
 
 ## 文档导航
+
+### 分端详细使用手册与 AI 一键部署
+
+- **[docs/AGENT_DEPLOY.md](./docs/AGENT_DEPLOY.md)** — 面向 AI Agent 的结构化一键部署手册（环境检查、幂等脚本、每步成功判据与排障路径）
+- **[android/README.md](./android/README.md)** — Android 手机端使用手册（APK 安装/自编译、内网直连与外网中继设置、配对与常见问题）
+- **[bridge/README.md](./bridge/README.md)** — Windows 电脑端桌面桥手册（一键安装、双通道配置、多手机配对、开机自启与卸载）
+- **[agent/README.md](./agent/README.md)** — Agent 版使用手册（Host 与 Caller CLI 安装、凭证与环境变量逐项说明、AI 派单示例）
+- **[agent/docs/AGENT_EDITION_GUIDE.md](./agent/docs/AGENT_EDITION_GUIDE.md)** — Agent 版深入指南（零中继改动原理、CLI 全命令 JSON Schema 与安全沙箱边界）
+- **[relay/README.md](./relay/README.md)** — VPS 中继部署手册（免域名 IP 直连 / Nginx / Caddy 域名 WSS 部署、端口矩阵与各端填法）
+
+### 架构、构建与历史文档
 
 - [CHANGELOG.md](./CHANGELOG.md) — 版本发布与功能/修复更新日志
 - [BUILD.md](./BUILD.md) — Android APK / Windows 托盘程序 / 中继服务干净环境构建说明

@@ -20,7 +20,7 @@
    - **中继层双令牌**：本机 Host 持有独立的 `hostDeviceToken`（封装在 `cbhost1_...` 内），外部调用端持有独立的 `callerDeviceToken`（封装在 `cbag1_...` 内），中继分别以 SHA-256 校验身份且不可混用。
    - **Host 端到端应用密钥**：`cbag1_...` 内含 256-bit（32+ 字符）应用层密钥 `appSecret`，Host 本机仅保存其 `SHA-256` 摘要（`callerSecretSha256`），并在收到每条 `agent.request` 时以 `crypto.timingSafeEqual` 逐请求常量时间核验。
 
-### 独立目录结构（`clawbridge-agent/` 可单独打包分发）
+### 独立目录结构（`agent/` 目录，亦可单独打包为 `clawbridge-agent/` 分发）
 - `host/`：Windows 本机常驻守护进程（`index.mjs`）、ConnectRPC 与 SQLite/Transcript 驱动（`antigravity-driver.mjs`）、工作区沙箱（`workspace-jail.mjs`）、任务与项目管理器（`task-manager.mjs`、`project-manager.mjs`）、配置加载器（`config.mjs`）及审计日志（`audit-logger.mjs`）。
 - `cli/`：外部 AI Agent 调用端 CLI（`clawbridge-agent.mjs`）。
 - `shared/`：Protocol v1 双令牌编解码（`token-codec.mjs`）、错误码与确定性退出码映射（`errors.mjs`）、OS 优先 + DoH 兜底 DNS 解析器（`dns-resolver.mjs`）。
@@ -62,10 +62,10 @@
 
 ### 3.1 一键安装并自动完成中继配对（开机自启）
 
-在 `clawbridge-agent/` 目录内执行（`-RelayUrl` 必填，或提前设置 `$env:CLAWBRIDGE_AGENT_RELAY_URL`）：
+在仓库 `ClawBridge\agent` 目录内执行（`-RelayUrl` 必填，或提前设置 `$env:CLAWBRIDGE_AGENT_RELAY_URL`）：
 
 ```powershell
-cd "C:\Users\<your-user>\clawbridge-agent"
+cd "C:\Users\<your-user>\ClawBridge\agent"
 powershell -ExecutionPolicy Bypass -File .\scripts\install-agent-service.ps1 `
   -RelayUrl "wss://relay.example.com" `
   -WorkspaceRoot "$env:USERPROFILE\Desktop\AntigravityProjects"
@@ -99,7 +99,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-agent-service.ps1 `
 ### 3.3 卸载本机服务
 
 ```powershell
-cd "C:\Users\<your-user>\clawbridge-agent"
+cd "C:\Users\<your-user>\ClawBridge\agent"
 powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-agent-service.ps1
 # 如需一并删除日志、配置与回收站数据，附加 -PurgeData
 ```
@@ -110,10 +110,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\uninstall-agent-service.ps1
 
 ### 4.1 调用端部署与配置
 
-将 `clawbridge-agent/` 目录部署到外部 AI Agent 所在机器（Node.js >= 20）：
+将仓库（或单独抽出的 `agent/` 目录）部署到外部 AI Agent 所在机器（Node.js >= 20）：
 
 ```bash
-cd clawbridge-agent
+cd ClawBridge/agent
 npm install --omit=dev
 
 export CLAWBRIDGE_AGENT_RELAY_URL="wss://relay.example.com"

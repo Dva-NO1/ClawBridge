@@ -36,6 +36,8 @@ android/keystore.properties
 # Android build artifacts & local SDK paths
 android/local.properties
 android/.gradle/
+android/.kotlin/
+**/.kotlin/
 android/.idea/
 android/build/
 android/app/build/
@@ -43,6 +45,12 @@ android/app/release/
 *.apk
 *.aab
 dist/
+
+# Agent Edition local credentials & runtime state
+**/caller-credentials.json
+**/tasks.json
+**/recycle-bin/
+**/fault-inject.json
 
 # Desktop compiled binary & local uploads
 bridge/ClawBridgeDesktop.exe
