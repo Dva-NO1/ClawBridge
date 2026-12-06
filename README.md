@@ -10,6 +10,15 @@ ClawBridge 由三部分组成：**自建中继服务（`relay/`，仅外网跨�
 
 ---
 
+## Agent 版（ClawBridge Agent Edition）
+
+这是 **ClawBridge 的 Agent 版**：让 AI 助手（如 Muse）通过同一套中继协议直接向电脑端的 Antigravity 下发任务（查看项目、发送任务、读取结果），无需手机参与。
+
+- **代码结构**：位于仓库的 `agent/` 子目录，包含 **调用端 CLI（`agent/cli/`）** 与 **电脑端 host（`agent/host/`）** 两部分。
+- **详细文档**：安装配置、配对流程与完整 CLI 用法请参阅 **[agent/README.md](agent/README.md)**。
+
+---
+
 ## 快速下载（推荐，免编译）
 
 如果你只想直接使用而不需要从源码编译，可以直接前往 **[GitHub Releases](https://github.com/Dva-NO1/ClawBridge/releases/latest)** 下载对应安装包：
