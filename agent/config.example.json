@@ -1,0 +1,13 @@
+{
+  "relayUrl": "wss://relay.example.com",
+  "hostToken": "cbhost1_<example-host-token>",
+  "hostDeviceId": "ag-host-example-01",
+  "hostDeviceToken": "<64-hex-host-device-token>",
+  "callerDeviceId": "ag-caller-example-01",
+  "callerSecretSha256": "<64-hex-sha256-of-app-secret>",
+  "trustSelfSigned": false,
+  "workspaceRootDir": "C:\\Users\\<your-user>\\Desktop\\AntigravityProjects",
+  "antigravityExePath": "C:\\Users\\<your-user>\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
+  "launchTimeoutMs": 45000,
+  "maxTaskRuntimeMs": 7200000
+}

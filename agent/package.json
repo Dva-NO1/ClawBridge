@@ -1,0 +1,21 @@
+{
+  "name": "clawbridge-agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ClawBridge Agent Edition — Outbound WSS Host Service + External AI Agent CLI for Remote Antigravity Control",
+  "author": "ClawBridge Contributors",
+  "license": "MIT",
+  "bin": {
+    "clawbridge-agent": "./cli/clawbridge-agent.mjs"
+  },
+  "scripts": {
+    "host": "node ./host/index.mjs",
+    "cli": "node ./cli/clawbridge-agent.mjs",
+    "selftest": "node ./scripts/selftest-e2e.mjs",
+    "selftest:mock": "node ./scripts/selftest-mock.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
