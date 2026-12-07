@@ -365,6 +365,163 @@ public struct ModelOption: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// Single selectable option inside an Antigravity `ask_question` prompt (`PendingQuestionItem.options[]`).
+public struct PendingQuestionOption: Codable, Sendable, Equatable, Identifiable {
+    public let index: Int
+    public let id: String
+    public let label: String
+    public let description: String
+    public let rawValue: String
+    public let isRecommended: Bool
+
+    public enum CodingKeys: String, CodingKey {
+        case index = "index"
+        case id = "id"
+        case label = "label"
+        case description = "description"
+        case rawValue = "rawValue"
+        case isRecommended = "isRecommended"
+    }
+
+    public init(
+        index: Int,
+        id: String? = nil,
+        label: String,
+        description: String = "",
+        rawValue: String? = nil,
+        isRecommended: Bool = false
+    ) {
+        self.index = index
+        self.id = id ?? String(index)
+        self.label = label
+        self.description = description
+        self.rawValue = rawValue ?? label
+        self.isRecommended = isRecommended
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedIndex = try c.decodeIfPresent(Int.self, forKey: .index) ?? 1
+        let decodedLabel = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        self.index = decodedIndex
+        self.id = try c.decodeIfPresent(String.self, forKey: .id) ?? String(decodedIndex)
+        self.label = decodedLabel
+        self.description = try c.decodeIfPresent(String.self, forKey: .description) ?? ""
+        self.rawValue = try c.decodeIfPresent(String.self, forKey: .rawValue) ?? decodedLabel
+        self.isRecommended = try c.decodeIfPresent(Bool.self, forKey: .isRecommended) ?? false
+    }
+}
+
+/// Single question entry inside an Antigravity `ask_question` questionnaire (`PendingQuestionPayload.questions[]`).
+public struct PendingQuestionItem: Codable, Sendable, Equatable, Identifiable {
+    public var id: Int { index }
+
+    public let index: Int
+    public let question: String
+    public let isMultiSelect: Bool
+    public let allowFreeText: Bool
+    public let recommendedOption: Int?
+    public let options: [PendingQuestionOption]
+
+    public enum CodingKeys: String, CodingKey {
+        case index = "index"
+        case question = "question"
+        case isMultiSelect = "isMultiSelect"
+        case allowFreeText = "allowFreeText"
+        case recommendedOption = "recommendedOption"
+        case options = "options"
+    }
+
+    public init(
+        index: Int = 0,
+        question: String,
+        isMultiSelect: Bool = false,
+        allowFreeText: Bool = true,
+        recommendedOption: Int? = nil,
+        options: [PendingQuestionOption] = []
+    ) {
+        self.index = index
+        self.question = question
+        self.isMultiSelect = isMultiSelect
+        self.allowFreeText = allowFreeText
+        self.recommendedOption = recommendedOption
+        self.options = options
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.index = try c.decodeIfPresent(Int.self, forKey: .index) ?? 0
+        self.question = try c.decodeIfPresent(String.self, forKey: .question) ?? ""
+        self.isMultiSelect = try c.decodeIfPresent(Bool.self, forKey: .isMultiSelect) ?? false
+        self.allowFreeText = try c.decodeIfPresent(Bool.self, forKey: .allowFreeText) ?? true
+        self.recommendedOption = try c.decodeIfPresent(Int.self, forKey: .recommendedOption)
+        self.options = try c.decodeIfPresent([PendingQuestionOption].self, forKey: .options) ?? []
+    }
+}
+
+/// Active pending `ask_question` interaction surfaced on `session.stream` (`mode == "snapshot"`).
+public struct PendingQuestionPayload: Codable, Sendable, Equatable, Identifiable {
+    public var id: String { questionId }
+
+    public let questionId: String
+    public let sessionId: String
+    public let source: String
+    public let trajectoryId: String
+    public let stepIndex: Int
+    public let toolCallId: String
+    public let allowFreeText: Bool
+    public let ts: Int64
+    public let questions: [PendingQuestionItem]
+
+    public enum CodingKeys: String, CodingKey {
+        case questionId = "questionId"
+        case sessionId = "sessionId"
+        case source = "source"
+        case trajectoryId = "trajectoryId"
+        case stepIndex = "stepIndex"
+        case toolCallId = "toolCallId"
+        case allowFreeText = "allowFreeText"
+        case ts = "ts"
+        case questions = "questions"
+    }
+
+    public init(
+        questionId: String,
+        sessionId: String,
+        source: String = "antigravity",
+        trajectoryId: String = "",
+        stepIndex: Int = 0,
+        toolCallId: String = "",
+        allowFreeText: Bool = true,
+        ts: Int64 = 0,
+        questions: [PendingQuestionItem] = []
+    ) {
+        self.questionId = questionId
+        self.sessionId = sessionId
+        self.source = source
+        self.trajectoryId = trajectoryId
+        self.stepIndex = stepIndex
+        self.toolCallId = toolCallId
+        self.allowFreeText = allowFreeText
+        self.ts = ts
+        self.questions = questions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.questionId = try c.decodeIfPresent(String.self, forKey: .questionId) ?? ""
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        let rawSource = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        self.source = rawSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "antigravity" : rawSource
+        self.trajectoryId = try c.decodeIfPresent(String.self, forKey: .trajectoryId) ?? ""
+        self.stepIndex = try c.decodeIfPresent(Int.self, forKey: .stepIndex) ?? 0
+        self.toolCallId = try c.decodeIfPresent(String.self, forKey: .toolCallId) ?? ""
+        self.allowFreeText = try c.decodeIfPresent(Bool.self, forKey: .allowFreeText) ?? true
+        self.ts = try c.decodeIfPresent(Int64.self, forKey: .ts) ?? 0
+        self.questions = try c.decodeIfPresent([PendingQuestionItem].self, forKey: .questions) ?? []
+    }
+}
+
 /// `#19 session.stream` (Bridge -> Phone: `mode == "snapshot"` | `mode == "live_tail"` | error fallback).
 public struct SessionStreamPayload: Codable, Sendable, Equatable {
     public let ok: Bool?
@@ -375,6 +532,7 @@ public struct SessionStreamPayload: Codable, Sendable, Equatable {
     public let messages: [ChatMessage]?
     public let subagents: [Subagent]?
     public let artifacts: [ArtifactItem]?
+    public let pendingQuestion: PendingQuestionPayload?
     public let ts: Int64?
     public let error: String?
     // Live-tail fields
@@ -390,6 +548,7 @@ public struct SessionStreamPayload: Codable, Sendable, Equatable {
         case messages = "messages"
         case subagents = "subagents"
         case artifacts = "artifacts"
+        case pendingQuestion = "pendingQuestion"
         case ts = "ts"
         case error = "error"
         case sessionId = "sessionId"
@@ -409,7 +568,8 @@ public struct SessionStreamPayload: Codable, Sendable, Equatable {
         error: String? = nil,
         sessionId: String? = nil,
         source: String? = nil,
-        liveMessage: ChatMessage? = nil
+        liveMessage: ChatMessage? = nil,
+        pendingQuestion: PendingQuestionPayload? = nil
     ) {
         self.ok = ok
         self.mode = mode
@@ -418,6 +578,7 @@ public struct SessionStreamPayload: Codable, Sendable, Equatable {
         self.messages = messages
         self.subagents = subagents
         self.artifacts = artifacts
+        self.pendingQuestion = pendingQuestion
         self.ts = ts
         self.error = error
         self.sessionId = sessionId
@@ -434,6 +595,7 @@ public struct SessionStreamPayload: Codable, Sendable, Equatable {
         self.messages = try c.decodeIfPresent([ChatMessage].self, forKey: .messages)
         self.subagents = try c.decodeIfPresent([Subagent].self, forKey: .subagents)
         self.artifacts = try c.decodeIfPresent([ArtifactItem].self, forKey: .artifacts)
+        self.pendingQuestion = try c.decodeIfPresent(PendingQuestionPayload.self, forKey: .pendingQuestion)
         self.ts = try c.decodeIfPresent(Int64.self, forKey: .ts)
         self.error = try c.decodeIfPresent(String.self, forKey: .error)
         self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
@@ -960,5 +1122,210 @@ public struct SymbolManifestDataPayload: Codable, Sendable, Equatable {
 
     public var engineSource: EngineSource {
         EngineSource.fromWire(source)
+    }
+}
+
+// MARK: - Antigravity Interactive Question Answer & Ack (#28e–#28f)
+
+/// Per-question answer entry for multi-question `session.question.answer` (`answers[]`).
+public struct SessionQuestionAnswerItem: Codable, Sendable, Equatable {
+    public let questionIndex: Int
+    public let optionIndex: Int?
+    public let optionIndices: [Int]?
+    public let selectedOptionIds: [String]?
+    public let text: String?
+    public let skipped: Bool?
+
+    public enum CodingKeys: String, CodingKey {
+        case questionIndex = "questionIndex"
+        case optionIndex = "optionIndex"
+        case optionIndices = "optionIndices"
+        case selectedOptionIds = "selectedOptionIds"
+        case text = "text"
+        case skipped = "skipped"
+    }
+
+    public init(
+        questionIndex: Int = 0,
+        optionIndex: Int? = nil,
+        optionIndices: [Int]? = nil,
+        selectedOptionIds: [String]? = nil,
+        text: String? = nil,
+        skipped: Bool? = nil
+    ) {
+        self.questionIndex = questionIndex
+        self.optionIndex = optionIndex
+        self.optionIndices = optionIndices
+        self.selectedOptionIds = selectedOptionIds
+        self.text = text
+        self.skipped = skipped
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.questionIndex = try c.decodeIfPresent(Int.self, forKey: .questionIndex) ?? 0
+        self.optionIndex = try c.decodeIfPresent(Int.self, forKey: .optionIndex)
+        self.optionIndices = try c.decodeIfPresent([Int].self, forKey: .optionIndices)
+        self.selectedOptionIds = try c.decodeIfPresent([String].self, forKey: .selectedOptionIds)
+        self.text = try c.decodeIfPresent(String.self, forKey: .text)
+        self.skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(questionIndex, forKey: .questionIndex)
+        if let optionIndex {
+            try c.encode(optionIndex, forKey: .optionIndex)
+        }
+        if let optionIndices {
+            try c.encode(optionIndices, forKey: .optionIndices)
+        }
+        if let selectedOptionIds {
+            try c.encode(selectedOptionIds, forKey: .selectedOptionIds)
+        }
+        if let text, !text.isEmpty {
+            try c.encode(text, forKey: .text)
+        }
+        if let skipped {
+            try c.encode(skipped, forKey: .skipped)
+        }
+    }
+}
+
+/// `#28e session.question.answer` (Phone -> Bridge; `bridge/src/index.mjs:1087-1258`).
+public struct SessionQuestionAnswerPayload: Codable, Sendable, Equatable {
+    public let sessionId: String
+    public let source: String
+    public let questionId: String
+    public let questionIndex: Int?
+    public let optionIndex: Int?
+    public let optionIndices: [Int]?
+    public let selectedOptionIds: [String]?
+    public let text: String?
+    public let answers: [SessionQuestionAnswerItem]?
+
+    public enum CodingKeys: String, CodingKey {
+        case sessionId = "sessionId"
+        case source = "source"
+        case questionId = "questionId"
+        case questionIndex = "questionIndex"
+        case optionIndex = "optionIndex"
+        case optionIndices = "optionIndices"
+        case selectedOptionIds = "selectedOptionIds"
+        case text = "text"
+        case answers = "answers"
+    }
+
+    public init(
+        sessionId: String,
+        source: String = "antigravity",
+        questionId: String,
+        questionIndex: Int? = nil,
+        optionIndex: Int? = nil,
+        optionIndices: [Int]? = nil,
+        selectedOptionIds: [String]? = nil,
+        text: String? = nil,
+        answers: [SessionQuestionAnswerItem]? = nil
+    ) {
+        self.sessionId = sessionId
+        let trimmedSource = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.source = trimmedSource.isEmpty ? "antigravity" : trimmedSource
+        self.questionId = questionId
+        self.questionIndex = questionIndex
+        self.optionIndex = optionIndex
+        self.optionIndices = optionIndices
+        self.selectedOptionIds = selectedOptionIds
+        self.text = text
+        self.answers = answers
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        let rawSource = try c.decodeIfPresent(String.self, forKey: .source) ?? ""
+        self.source = rawSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "antigravity"
+            : rawSource
+        self.questionId = try c.decodeIfPresent(String.self, forKey: .questionId) ?? ""
+        self.questionIndex = try c.decodeIfPresent(Int.self, forKey: .questionIndex)
+        self.optionIndex = try c.decodeIfPresent(Int.self, forKey: .optionIndex)
+        self.optionIndices = try c.decodeIfPresent([Int].self, forKey: .optionIndices)
+        self.selectedOptionIds = try c.decodeIfPresent([String].self, forKey: .selectedOptionIds)
+        self.text = try c.decodeIfPresent(String.self, forKey: .text)
+        self.answers = try c.decodeIfPresent([SessionQuestionAnswerItem].self, forKey: .answers)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(sessionId, forKey: .sessionId)
+        try c.encode(source, forKey: .source)
+        try c.encode(questionId, forKey: .questionId)
+        if let questionIndex {
+            try c.encode(questionIndex, forKey: .questionIndex)
+        }
+        if let optionIndex {
+            try c.encode(optionIndex, forKey: .optionIndex)
+        }
+        if let optionIndices {
+            try c.encode(optionIndices, forKey: .optionIndices)
+        }
+        if let selectedOptionIds {
+            try c.encode(selectedOptionIds, forKey: .selectedOptionIds)
+        }
+        if let text, !text.isEmpty {
+            try c.encode(text, forKey: .text)
+        }
+        if let answers {
+            try c.encode(answers, forKey: .answers)
+        }
+    }
+}
+
+/// `#28f session.question.ack` (Bridge -> Phone; multi-phone idempotency & answer result ack).
+public struct SessionQuestionAckPayload: Codable, Sendable, Equatable {
+    public let ok: Bool
+    public let sessionId: String
+    public let source: String?
+    public let questionId: String?
+    public let code: String?
+    public let error: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case ok = "ok"
+        case sessionId = "sessionId"
+        case source = "source"
+        case questionId = "questionId"
+        case code = "code"
+        case error = "error"
+    }
+
+    public init(
+        ok: Bool,
+        sessionId: String,
+        source: String? = nil,
+        questionId: String? = nil,
+        code: String? = nil,
+        error: String? = nil
+    ) {
+        self.ok = ok
+        self.sessionId = sessionId
+        self.source = source
+        self.questionId = questionId
+        self.code = code
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
+        self.questionId = try c.decodeIfPresent(String.self, forKey: .questionId)
+        self.code = try c.decodeIfPresent(String.self, forKey: .code)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+    }
+
+    public var isAlreadyAnswered: Bool {
+        !ok && code == "already_answered"
     }
 }

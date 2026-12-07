@@ -65,3 +65,17 @@
 | `ios/project.yml`、`ios/scripts/build-unsigned-ipa.sh`、`.github/workflows/ios-unsigned-ipa.yml` | Apple Developer Team ID、签名证书与构建脚本凭据 | `DEVELOPMENT_TEAM` 置空、无签名构建参数 `CODE_SIGNING_ALLOWED=NO`，零个人 Apple ID / Team ID / Provisioning Profile 残留 |
 | `android/app/build.gradle.kts`、`android/app/src/main/**`、`android/app/src/test/**` | Android v2.3.5 品牌图标、会话头/详情组件、符号补全与跨端共享向量测试同步 | 完整保留 `SettingsStore.kt` 的 `wss://relay.example.com` 默认占位符与无密钥库配置；清理并替换全部单元测试（含双模审计、功能回归与共享协议向量测试）中的本地用户绝对路径、个人域名与本地中文测试工作区名称 |
 | 全仓文本与 Git 索引全局扫描（`ios/`、`android/`、`bridge/`、`relay/`、`agent/`、`.github/`、`docs/`） | 个人域名、个人公网 IPv4、本机管理员/用户目录路径、个人昵称、本地私有项目名、真实 `cbag1_` / `cbhost1_` 令牌及 `.keystore` / `.jks` / `local.properties` / `*.pyc` | 全量正则扫描与文件审计均为 **0 命中**；跨平台协议审计（`run-proto-audit.mjs --module all`）与 35 项 iOS 静态安全审计（`audit-ios-sources.mjs --ci`）全部通过 |
+
+---
+
+## 5. 2026-12-07 增量脱敏记录（v2.3.6 `ask_question` 无头问答 & v2.3.7 原生结构化斜杠命令开源同步）
+
+本次增量同步将 **v2.3.6（Antigravity `ask_question` / `waiting_input` 无头检测与交互回答）** 与 **v2.3.7（原生结构化 `/swarm`、`/goal`、`$skill`、`@file` 双步 ConnectRPC 作用域协议、`task message` 会话续发及移动端芯片/徽章）** 全栈代码、测试与九大使用手册合并至 `ClawBridge-OSS/`，并完成了以下脱敏与洁净度审计：
+
+| 范围 / 文件路径（相对 `ClawBridge-OSS/`） | 脱敏检查与替换项 | 处理结果 |
+|---|---|---|
+| `agent/host/*.mjs`、`agent/cli/clawbridge-agent.mjs`、`agent/shared/errors.mjs`、`agent/scripts/selftest-mock.mjs`、`agent/config.example.json`、`agent/.env.example` | Host / Caller 配置模板、CLI 示例输出与离线 Mock 自测套件（Suites `a`–`h`）中的令牌、主机名与本地路径 | 全部采用通用安全占位符（`wss://relay.example.com`、RFC 5737 示例 IP `203.0.113.10`、`cbhost1_<example-host-token>`、`cbag1_<example-caller-token>`、`WIN-EXAMPLE`、`C:\Users\<your-user>\...`），Mock 自测完全运行于 `os.tmpdir()` 隔离目录，零读取本机真实凭证 |
+| `bridge/src/antigravity-executor.mjs`、`bridge/src/session-service.mjs`、`bridge/src/notification-engine.mjs`、`bridge/src/index.mjs`、`bridge/src/selftest-question.mjs`、`bridge/src/selftest-slash-commands.mjs` | 桌面桥 `ask_question` 无头交互回填、结构化 `SendUserCascadeMessage` 作用域构建与专项自测夹具 | 本地 Hub 与可执行文件全部通过环境变量与 `%USERPROFILE%` / `%LOCALAPPDATA%` 动态发现；两套新增自测脚本均采用内存/临时目录合成 UUID 与通用英文示例工作区，零真实会话 ID 或本地私有目录名残留 |
+| `android/app/build.gradle.kts`、`android/app/src/main/**`、`android/app/src/test/**`（含 `PendingQuestionCardTest.kt`、`SlashCommandBadgesTest.kt`、`SharedProtocolVectorsParityTest.kt`） | Android `v2.3.7`（`versionCode 15`）无头问答卡片、结构化输入芯片、发送气泡命令徽章及 Robolectric 单元测试 | 严格保留 `wss://relay.example.com` 默认占位符与外部 `keystore.properties` 解耦机制；测试夹具全部采用合成会话数据与通用路径，仓库内零 `.jks` / `.keystore` / `local.properties` 与编译缓存污染 |
+| `ios/Sources/ClawBridgeProtocol/*`、`ios/TestVectors/protocol_v1_vectors.json`、`ios/Tests/ClawBridgeProtocolTests/*`、`ios/Verification/ProtoAudit/*` | 跨平台 Protocol v1 协议帧扩展至 55 类（新增 `session.question.answer` / `session.question.ack` 与 `pendingQuestion`）及 171 条黄金测试向量 | 测试向量全部使用合成域名/通用路径占位符；校验过程中启用 `PYTHONDONTWRITEBYTECODE=1` 并确认全仓零 `__pycache__/` 或 `*.pyc` 产物 |
+| `README.md`、`CHANGELOG.md`、`agent/README.md`、`agent/docs/AGENT_EDITION_GUIDE.md`、`android/README.md`、`ios/README.md`、`bridge/README.md`、`docs/AGENT_DEPLOY.md`、`docs/SANITIZATION_REPORT.md` | 全端使用手册、远程指令支持矩阵与部署文档中的命令示例、路径、IP 与相对链接 | 所有示例统一使用 `wss://relay.example.com`、`203.0.113.10`、`C:\Users\<your-user>\...` 与脱敏示例令牌；全仓 Markdown 相对链接零失效，敏感词/真实令牌/个人路径/公网 VPS IP 全局正则扫描均为 **0 命中** |

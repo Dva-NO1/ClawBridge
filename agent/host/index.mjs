@@ -78,6 +78,7 @@ const taskManager = createTaskManager({
   projectManager,
   audit,
   maxTaskRuntimeMs: config.maxTaskRuntimeMs,
+  getAutoAnswerRecommendedMinutes: () => config.autoAnswerRecommendedMinutes,
 });
 taskManagerRef = taskManager;
 
@@ -112,6 +113,7 @@ async function dispatchCommand(command, params = {}, caller = {}, reqId = null) 
         workspaceRootDir: config.workspaceRootDir,
         dataDir,
         auditLogsDir: audit.logsDir,
+        autoAnswerRecommendedMinutes: config.autoAnswerRecommendedMinutes,
         antigravity: ag,
         queue: taskManager.getQueueSummary(),
       };
@@ -132,6 +134,9 @@ async function dispatchCommand(command, params = {}, caller = {}, reqId = null) 
     case 'task.send':
       return await taskManager.sendTask(params, caller);
 
+    case 'task.message':
+      return await taskManager.sendTaskMessage(params, caller);
+
     case 'tasks.list':
       return taskManager.listTasks(params);
 
@@ -140,6 +145,9 @@ async function dispatchCommand(command, params = {}, caller = {}, reqId = null) 
 
     case 'task.output':
       return taskManager.getTaskOutput(params);
+
+    case 'task.answer':
+      return await taskManager.answerTask(params, caller);
 
     case 'task.cancel':
       return await taskManager.cancelTask(params, caller);

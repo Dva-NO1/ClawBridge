@@ -59,7 +59,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 
 const {
-  EXPECTED_53_MESSAGE_TYPES,
+  EXPECTED_55_MESSAGE_TYPES,
   VERIFIER_TORTURE_ENVELOPES,
   VERIFIER_PURE_FUNCTION_VECTORS,
 } = await import('./torture-vectors.mjs');
@@ -127,6 +127,18 @@ function runVerifierOracleChecks(bridge) {
         reqId: 'r6',
         ts: 1,
         payload: { sessionId: 's1', source: 'antigravity', force: true },
+      }),
+      direction: 'outbound',
+      expectCode: 'zero_extra_wire_field_violation',
+    },
+    {
+      name: 'extra_session_question_answer_field_rejected',
+      raw: JSON.stringify({
+        v: 1,
+        type: 'session.question.answer',
+        reqId: 'r7',
+        ts: 1,
+        payload: { sessionId: 's1', source: 'antigravity', questionId: 'q1', text: 'ok', freeText: 'unapproved_alias' },
       }),
       direction: 'outbound',
       expectCode: 'zero_extra_wire_field_violation',
@@ -322,11 +334,16 @@ function validateSharedVectorFile(vectorsPath, bridge) {
     }
   }
 
-  // Ensure every single one of the 53 Protocol v1 message types is covered in `positiveVectors`!
-  const missingVectorTypes = EXPECTED_53_MESSAGE_TYPES.filter((t) => !coveredTypes.has(t));
+  // Ensure every single one of the 55 Protocol v1 message types is covered in `positiveVectors`!
+  const missingVectorTypes = EXPECTED_55_MESSAGE_TYPES.filter((t) => !coveredTypes.has(t));
   if (missingVectorTypes.length > 0) {
     failures.push(
-      `protocol_v1_vectors.json positiveVectors missing ${missingVectorTypes.length}/53 wire types: ${missingVectorTypes.join(', ')}`
+      `protocol_v1_vectors.json positiveVectors missing ${missingVectorTypes.length}/55 wire types: ${missingVectorTypes.join(', ')}`
+    );
+  }
+  if (Array.isArray(doc.allMessageTypes) && doc.allMessageTypes.length !== EXPECTED_55_MESSAGE_TYPES.length) {
+    failures.push(
+      `protocol_v1_vectors.json allMessageTypes count=${doc.allMessageTypes.length}, expected=${EXPECTED_55_MESSAGE_TYPES.length}`
     );
   }
 

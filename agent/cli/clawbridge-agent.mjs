@@ -11,9 +11,11 @@
  *   clawbridge-agent projects create --name <name> [--path <path>]
  *   clawbridge-agent projects delete --name <name> [--permanent]
  *   clawbridge-agent projects purge [--name <name>] [--all]
- *   clawbridge-agent task send --project <name> --prompt <text-or-@file> [--prompt-file <file>] [--title <title>] [--model <model>]
+ *   clawbridge-agent task send --project <name> --prompt <text-or-@file> [--prompt-file <file>] [--title <title>] [--model <model>] [--auto-answer-minutes <minutes>]
+ *   clawbridge-agent task message --id <task_id> --prompt <text-or-@file> [--prompt-file <file>] [--model <model>]
  *   clawbridge-agent task status --id <task_id>
  *   clawbridge-agent task output --id <task_id>
+ *   clawbridge-agent task answer --id <task_id> [--option <N> | --text <freeText>] [--question <idx>]
  *   clawbridge-agent task cancel --id <task_id>
  *   clawbridge-agent tasks list [--project <name>] [--limit <n>]
  */
@@ -129,9 +131,11 @@ function buildUsageObject() {
       'projects create --name <name> [--path <subpath>]',
       'projects delete --name <name> [--permanent]',
       'projects purge [--name <name>] [--all]',
-      'task send --project <name> --prompt <text-or-@file> [--prompt-file <file>] [--title <title>] [--model <model>]',
+      'task send --project <name> --prompt <text-or-@file> [--prompt-file <file>] [--title <title>] [--model <model>] [--auto-answer-minutes <minutes>]',
+      'task message --id <task_id> --prompt <text-or-@file> [--prompt-file <file>] [--model <model>]',
       'task status --id <task_id>',
       'task output --id <task_id>',
+      'task answer --id <task_id> [--option <N> | --text <freeText>] [--question <idx>]',
       'task cancel --id <task_id>',
       'tasks list [--project <name>] [--limit <n>]',
     ],
@@ -199,6 +203,153 @@ function parsePositiveIntLimit(rawLimit) {
     return parsed;
   }
   throw new AgentError('INVALID_ARGS', '--limit 必须是正整数 (>= 1)');
+}
+
+function parseOptionalAutoAnswerMinutes(flags, jsonInput) {
+  const hasFlag = flags['auto-answer-minutes'] !== undefined;
+  const raw = hasFlag
+    ? flags['auto-answer-minutes']
+    : jsonInput?.autoAnswerMinutes !== undefined
+      ? jsonInput.autoAnswerMinutes
+      : jsonInput?.['auto-answer-minutes'];
+
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw === 'boolean') {
+    throw new AgentError(
+      'INVALID_ARGS',
+      '--auto-answer-minutes 需要提供大于等于 0 的数字（分钟）'
+    );
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) {
+      throw new AgentError(
+        'INVALID_ARGS',
+        '--auto-answer-minutes 必须是大于等于 0 的有限数字'
+      );
+    }
+    return raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      throw new AgentError(
+        'INVALID_ARGS',
+        '--auto-answer-minutes 不能为空，请提供大于等于 0 的数字'
+      );
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      throw new AgentError(
+        'INVALID_ARGS',
+        '--auto-answer-minutes 必须是大于等于 0 的有限数字'
+      );
+    }
+    return parsed;
+  }
+  throw new AgentError(
+    'INVALID_ARGS',
+    '--auto-answer-minutes 必须是大于等于 0 的有限数字'
+  );
+}
+
+function parseOptionalQuestionIndex(flags, jsonInput) {
+  const raw =
+    flags.question !== undefined
+      ? flags.question
+      : flags['question-index'] !== undefined
+        ? flags['question-index']
+        : jsonInput?.questionIndex !== undefined
+          ? jsonInput.questionIndex
+          : jsonInput?.question;
+
+  if (raw === undefined || raw === null) {
+    return undefined;
+  }
+  if (typeof raw === 'boolean') {
+    throw new AgentError('INVALID_ARGS', '--question 需要提供大于等于 0 的整数问题索引');
+  }
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) {
+      throw new AgentError('INVALID_ARGS', '--question 必须是大于等于 0 的整数索引');
+    }
+    return raw;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      throw new AgentError('INVALID_ARGS', '--question 必须是大于等于 0 的整数索引');
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      throw new AgentError('INVALID_ARGS', '--question 必须是大于等于 0 的整数索引');
+    }
+    return parsed;
+  }
+  throw new AgentError('INVALID_ARGS', '--question 必须是大于等于 0 的整数索引');
+}
+
+function parseAnswerOptionValue(rawOption) {
+  if (typeof rawOption === 'boolean') {
+    throw new AgentError(
+      'INVALID_ARGS',
+      '--option 需要提供从 1 开始的正整数选项序号（多选可用逗号分隔，如 1,3）'
+    );
+  }
+  let parts;
+  if (typeof rawOption === 'number') {
+    parts = [rawOption];
+  } else if (typeof rawOption === 'string') {
+    const trimmed = rawOption.trim();
+    if (!trimmed) {
+      throw new AgentError('INVALID_ARGS', '--option 不能为空');
+    }
+    parts = trimmed.split(',').map((s) => s.trim());
+  } else if (Array.isArray(rawOption)) {
+    if (rawOption.length === 0) {
+      throw new AgentError('INVALID_ARGS', '--option 选项数组不能为空');
+    }
+    parts = rawOption;
+  } else {
+    throw new AgentError(
+      'INVALID_ARGS',
+      '--option 必须是从 1 开始的正整数选项序号（如 1 或 1,3）'
+    );
+  }
+
+  const uniqueNums = [];
+  for (const item of parts) {
+    if (typeof item === 'boolean' || item === null || item === undefined) {
+      throw new AgentError('INVALID_ARGS', '--option 包含无效的选项序号');
+    }
+    let num;
+    if (typeof item === 'number') {
+      num = item;
+    } else if (typeof item === 'string') {
+      if (!/^\d+$/.test(item)) {
+        throw new AgentError(
+          'INVALID_ARGS',
+          `--option 选项序号 "${item}" 无效，必须是从 1 开始的正整数`
+        );
+      }
+      num = Number(item);
+    } else {
+      throw new AgentError('INVALID_ARGS', '--option 包含无效的选项序号');
+    }
+
+    if (!Number.isSafeInteger(num) || num < 1) {
+      throw new AgentError(
+        'INVALID_ARGS',
+        `--option 选项序号 ${item} 无效，必须是从 1 开始的正整数 (>= 1)`
+      );
+    }
+    if (!uniqueNums.includes(num)) {
+      uniqueNums.push(num);
+    }
+  }
+
+  return uniqueNums.length === 1 ? uniqueNums[0] : uniqueNums;
 }
 
 function resolvePromptValue(flags, jsonInput) {
@@ -324,6 +475,7 @@ function resolveRpcTarget(positionals, flags) {
       const prompt = resolvePromptValue(flags, jsonInput);
       const title = readStringArg(flags, jsonInput, 'title');
       const model = readStringArg(flags, jsonInput, 'model');
+      const autoAnswerMinutes = parseOptionalAutoAnswerMinutes(flags, jsonInput);
       if (!project) {
         throw new AgentError('INVALID_ARGS', 'task send 需要提供 --project <项目名>');
       }
@@ -336,7 +488,25 @@ function resolveRpcTarget(positionals, flags) {
       const params = { project, prompt };
       if (title) params.title = title;
       if (model) params.model = model;
+      if (autoAnswerMinutes !== undefined) params.autoAnswerMinutes = autoAnswerMinutes;
       return { command: 'task.send', params };
+    }
+    if (sub === 'message') {
+      const id = readStringArg(flags, jsonInput, 'id', { rejectEmptyFlag: true });
+      const prompt = resolvePromptValue(flags, jsonInput);
+      const model = readStringArg(flags, jsonInput, 'model', { rejectEmptyFlag: true });
+      if (!id) {
+        throw new AgentError('INVALID_ARGS', 'task message 需要提供 --id <task_id>');
+      }
+      if (!String(prompt || '').trim()) {
+        throw new AgentError(
+          'INVALID_ARGS',
+          'task message 需要提供 --prompt <文本或@文件路径>（或 --prompt-file <文件路径>）'
+        );
+      }
+      const params = { id, prompt };
+      if (model) params.model = model;
+      return { command: 'task.message', params };
     }
     if (sub === 'status') {
       const id = readStringArg(flags, jsonInput, 'id');
@@ -351,6 +521,97 @@ function resolveRpcTarget(positionals, flags) {
         throw new AgentError('INVALID_ARGS', 'task output 需要提供 --id <task_id>');
       }
       return { command: 'task.output', params: { id } };
+    }
+    if (sub === 'answer') {
+      const id = readStringArg(flags, jsonInput, 'id', { rejectEmptyFlag: true });
+      if (!id) {
+        throw new AgentError('INVALID_ARGS', 'task answer 需要提供 --id <task_id>');
+      }
+
+      const questionIndex = parseOptionalQuestionIndex(flags, jsonInput);
+      const rawQuestionId =
+        flags['question-id'] !== undefined ? flags['question-id'] : jsonInput.questionId;
+      let questionId = '';
+      if (rawQuestionId !== undefined && rawQuestionId !== null) {
+        if (typeof rawQuestionId === 'boolean') {
+          throw new AgentError('INVALID_ARGS', '--question-id 需要提供问题 ID 字符串');
+        }
+        if (typeof rawQuestionId !== 'string' || !rawQuestionId.trim()) {
+          throw new AgentError('INVALID_ARGS', 'questionId 必须是非空字符串');
+        }
+        questionId = rawQuestionId.trim();
+      }
+
+      const hasAnswersArray = jsonInput.answers !== undefined && jsonInput.answers !== null;
+      if (hasAnswersArray) {
+        if (!Array.isArray(jsonInput.answers) || jsonInput.answers.length === 0) {
+          throw new AgentError('INVALID_ARGS', '--input-json 中的 answers 必须是非空数组');
+        }
+        if (
+          flags.option !== undefined ||
+          flags.text !== undefined ||
+          jsonInput.option !== undefined ||
+          jsonInput.text !== undefined
+        ) {
+          throw new AgentError(
+            'INVALID_ARGS',
+            'task answer 使用 answers 数组时不能同时指定顶层 --option 或 --text'
+          );
+        }
+        for (let idx = 0; idx < jsonInput.answers.length; idx++) {
+          const entry = jsonInput.answers[idx];
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+            throw new AgentError('INVALID_ARGS', `answers[${idx}] 必须是 JSON 对象`);
+          }
+        }
+        const params = { id, answers: jsonInput.answers };
+        if (questionId) params.questionId = questionId;
+        return { command: 'task.answer', params };
+      }
+
+      const rawOption = flags.option !== undefined ? flags.option : jsonInput.option;
+      const rawText = flags.text !== undefined ? flags.text : jsonInput.text;
+      const hasOption = rawOption !== undefined && rawOption !== null;
+      const hasText = rawText !== undefined && rawText !== null;
+
+      if (!hasOption && !hasText) {
+        throw new AgentError(
+          'INVALID_ARGS',
+          'task answer 需要提供 --option <序号> 或 --text <自由文本>'
+        );
+      }
+      if (hasOption && hasText) {
+        throw new AgentError(
+          'INVALID_ARGS',
+          'task answer 不能同时使用 --option 和 --text，请二选一'
+        );
+      }
+
+      const params = {
+        id,
+        questionIndex: questionIndex !== undefined ? questionIndex : 0,
+      };
+      if (questionId) {
+        params.questionId = questionId;
+      }
+
+      if (hasOption) {
+        params.option = parseAnswerOptionValue(rawOption);
+      } else {
+        if (rawText === true) {
+          throw new AgentError('INVALID_ARGS', '--text 需要提供自由文本内容');
+        }
+        if (typeof rawText !== 'string') {
+          throw new AgentError('INVALID_ARGS', '--text 必须是字符串');
+        }
+        const trimmedText = rawText.trim();
+        if (!trimmedText) {
+          throw new AgentError('INVALID_ARGS', '--text 自由文本回答不能为空');
+        }
+        params.text = trimmedText;
+      }
+
+      return { command: 'task.answer', params };
     }
     if (sub === 'cancel') {
       const id = readStringArg(flags, jsonInput, 'id');
@@ -565,6 +826,31 @@ function validateAgentResponse(command, data) {
       throw new AgentError(
         'PROTOCOL_ERROR',
         'Host 返回的 projects.purge 响应格式无效（缺少 entries 或 purged 数组）'
+      );
+    }
+  } else if (command === 'task.answer') {
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      typeof data.taskId !== 'string' ||
+      typeof data.answered !== 'boolean'
+    ) {
+      throw new AgentError(
+        'PROTOCOL_ERROR',
+        'Host 返回的 task.answer 响应格式无效（缺少 taskId 或 answered 字段）'
+      );
+    }
+  } else if (command === 'task.message') {
+    if (
+      !data ||
+      typeof data !== 'object' ||
+      typeof data.taskId !== 'string' ||
+      typeof data.conversationId !== 'string' ||
+      typeof data.status !== 'string'
+    ) {
+      throw new AgentError(
+        'PROTOCOL_ERROR',
+        'Host 返回的 task.message 响应格式无效（缺少 taskId、conversationId 或 status 字段）'
       );
     }
   }

@@ -147,6 +147,11 @@ class SessionDetailCache(
                     })
                     put("status", JsonPrimitive(m.status))
                     put("ts", JsonPrimitive(m.ts))
+                    if (m.commands.isNotEmpty()) {
+                        put("commands", buildJsonArray {
+                            m.commands.forEach { add(JsonPrimitive(it)) }
+                        })
+                    }
                 })
             }
         })
@@ -178,6 +183,39 @@ class SessionDetailCache(
                 })
             }
         })
+        detail.pendingQuestion?.let { pq ->
+            put("pendingQuestion", buildJsonObject {
+                put("questionId", JsonPrimitive(pq.questionId))
+                put("sessionId", JsonPrimitive(pq.sessionId))
+                put("source", JsonPrimitive(pq.source))
+                put("stepIndex", JsonPrimitive(pq.stepIndex))
+                put("allowFreeText", JsonPrimitive(pq.allowFreeText))
+                put("ts", JsonPrimitive(pq.ts))
+                put("questions", buildJsonArray {
+                    pq.questions.forEach { q ->
+                        add(buildJsonObject {
+                            put("index", JsonPrimitive(q.index))
+                            put("question", JsonPrimitive(q.question))
+                            put("isMultiSelect", JsonPrimitive(q.isMultiSelect))
+                            put("allowFreeText", JsonPrimitive(q.allowFreeText))
+                            q.recommendedOption?.let { put("recommendedOption", JsonPrimitive(it)) }
+                            put("options", buildJsonArray {
+                                q.options.forEach { opt ->
+                                    add(buildJsonObject {
+                                        put("index", JsonPrimitive(opt.index))
+                                        put("id", JsonPrimitive(opt.id))
+                                        put("label", JsonPrimitive(opt.label))
+                                        put("description", JsonPrimitive(opt.description))
+                                        put("rawValue", JsonPrimitive(opt.rawValue))
+                                        put("isRecommended", JsonPrimitive(opt.isRecommended))
+                                    })
+                                }
+                            })
+                        })
+                    }
+                })
+            })
+        }
     }
 
     private fun deserialize(root: JsonObject): SessionDetailState? {
@@ -212,6 +250,9 @@ class SessionDetailCache(
                     toolSteps = (o["toolSteps"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList(),
                     status = o["status"]?.jsonPrimitive?.contentOrNull ?: "done",
                     ts = o["ts"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    commands = (o["commands"] as? JsonArray)?.mapNotNull {
+                        it.jsonPrimitive.contentOrNull?.trim()?.takeIf { c -> c.isNotEmpty() }
+                    } ?: emptyList(),
                 )
             }.getOrNull()
         } ?: emptyList()
@@ -248,12 +289,62 @@ class SessionDetailCache(
             }.getOrNull()
         } ?: emptyList()
 
+        val pendingQuestion = (root["pendingQuestion"] as? JsonObject)?.let { pqObj ->
+            runCatching {
+                val qid = pqObj["questionId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (qid.isBlank()) null
+                else {
+                    val pqAllowFree = pqObj["allowFreeText"]?.jsonPrimitive?.booleanOrNull ?: true
+                    val qItems = (pqObj["questions"] as? JsonArray)?.mapIndexedNotNull { qIdx, qEl ->
+                        runCatching {
+                            val qo = qEl.jsonObject
+                            val qText = qo["question"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                            val opts = (qo["options"] as? JsonArray)?.mapIndexedNotNull { oIdx, oEl ->
+                                runCatching {
+                                    val oo = oEl.jsonObject
+                                    val optIdx = oo["index"]?.jsonPrimitive?.intOrNull ?: (oIdx + 1)
+                                    val optLabel = oo["label"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                                    QuestionOptionUi(
+                                        index = optIdx,
+                                        id = oo["id"]?.jsonPrimitive?.contentOrNull ?: optIdx.toString(),
+                                        label = optLabel,
+                                        description = oo["description"]?.jsonPrimitive?.contentOrNull ?: "",
+                                        rawValue = oo["rawValue"]?.jsonPrimitive?.contentOrNull ?: optLabel,
+                                        isRecommended = oo["isRecommended"]?.jsonPrimitive?.booleanOrNull ?: false,
+                                    )
+                                }.getOrNull()
+                            } ?: emptyList()
+                            QuestionItemUi(
+                                index = qo["index"]?.jsonPrimitive?.intOrNull ?: qIdx,
+                                question = qText,
+                                options = opts,
+                                isMultiSelect = qo["isMultiSelect"]?.jsonPrimitive?.booleanOrNull ?: false,
+                                allowFreeText = qo["allowFreeText"]?.jsonPrimitive?.booleanOrNull ?: pqAllowFree,
+                                recommendedOption = qo["recommendedOption"]?.jsonPrimitive?.intOrNull,
+                            )
+                        }.getOrNull()
+                    } ?: emptyList()
+                    if (qItems.isEmpty()) null
+                    else PendingQuestionUi(
+                        questionId = qid,
+                        sessionId = pqObj["sessionId"]?.jsonPrimitive?.contentOrNull ?: sid,
+                        source = pqObj["source"]?.jsonPrimitive?.contentOrNull ?: session.source,
+                        stepIndex = pqObj["stepIndex"]?.jsonPrimitive?.intOrNull ?: 0,
+                        allowFreeText = pqAllowFree,
+                        questions = qItems,
+                        ts = pqObj["ts"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    )
+                }
+            }.getOrNull()
+        }
+
         return SessionDetailState(
             session = session,
             cdpAvailable = root["cdpAvailable"]?.jsonPrimitive?.booleanOrNull ?: false,
             messages = msgs,
             subagents = subs,
             artifacts = arts,
+            pendingQuestion = pendingQuestion,
             loading = false,
             syncing = false,
             fromCache = true,

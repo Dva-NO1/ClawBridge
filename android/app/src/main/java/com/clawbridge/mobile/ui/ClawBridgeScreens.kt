@@ -250,6 +250,17 @@ fun ClawBridgeMainApp(
             },
             onClearUploadBanner = { monitorRepository.clearUploadBanner() },
             onRespondApproval = { appr, decision, pinOk -> monitorRepository.respondApproval(appr.approvalId, appr.sessionId, decision, pinOk) },
+            onAnswerQuestion = { questionId, questionIndex, optionIndices, freeText, answers ->
+                monitorRepository.answerSessionQuestion(
+                    sessionId = detail.session.id,
+                    source = detail.session.source,
+                    questionId = questionId,
+                    questionIndex = questionIndex,
+                    optionIndices = optionIndices,
+                    freeText = freeText,
+                    answers = answers,
+                )
+            },
             onClearActionFeedback = { monitorRepository.clearActionFeedback() },
             onPreviewArtifact = { item -> monitorRepository.requestArtifactPreview(detail.session.id, item) },
             onDismissPreview = { monitorRepository.dismissPreview() },
@@ -266,7 +277,10 @@ fun ClawBridgeMainApp(
     }
 
     val pendingApprovalCount = remember(sessions, pendingApprovals) {
-        maxOf(pendingApprovals.size, sessions.count { it.status == "waiting_approval" })
+        maxOf(
+            pendingApprovals.size,
+            sessions.count { it.status == "waiting_approval" || it.status == "waiting_input" }
+        )
     }
     val lanSnapshot = remember(connState) { socketClient.getLanPairingSnapshot() }
 
@@ -1586,17 +1600,17 @@ internal fun SessionsScreen(
                 "antigravity" -> {
                     agyTotal++
                     if (item.status == "running") agyRunning++
-                    else if (item.status == "waiting_approval") agyWaiting++
+                    else if (item.status == "waiting_approval" || item.status == "waiting_input") agyWaiting++
                 }
                 "codex" -> {
                     codexTotal++
                     if (item.status == "running") codexRunning++
-                    else if (item.status == "waiting_approval") codexWaiting++
+                    else if (item.status == "waiting_approval" || item.status == "waiting_input") codexWaiting++
                 }
                 "dsh" -> {
                     dshTotal++
                     if (item.status == "running") dshRunning++
-                    else if (item.status == "waiting_approval") dshWaiting++
+                    else if (item.status == "waiting_approval" || item.status == "waiting_input") dshWaiting++
                 }
             }
         }
@@ -1617,9 +1631,15 @@ internal fun SessionsScreen(
         }
     }
     val runningCount = remember(sourceScoped) { sourceScoped.count { it.raw.status == "running" } }
-    val waitingCount = remember(sourceScoped) { sourceScoped.count { it.raw.status == "waiting_approval" } }
+    val waitingCount = remember(sourceScoped) {
+        sourceScoped.count { it.raw.status == "waiting_approval" || it.raw.status == "waiting_input" }
+    }
     val doneCount = remember(sourceScoped) {
-        sourceScoped.count { it.raw.status != "running" && it.raw.status != "waiting_approval" }
+        sourceScoped.count {
+            it.raw.status != "running" &&
+                it.raw.status != "waiting_approval" &&
+                it.raw.status != "waiting_input"
+        }
     }
 
     val filtered = remember(displayModels, sourceFilter, statusFilter, searchQuery) {
@@ -2083,7 +2103,9 @@ private fun CompactSessionRow(
 ) {
     val item = model.raw
     val isRunning = item.status == "running"
-    val isWaiting = item.status == "waiting_approval"
+    val isWaitingApproval = item.status == "waiting_approval"
+    val isWaitingInput = item.status == "waiting_input"
+    val isWaiting = isWaitingApproval || isWaitingInput
     val isError = item.status == "error"
 
     val rowBg = when {
@@ -2253,7 +2275,31 @@ private fun CompactSessionRow(
                                 maxLines = 1
                             )
                         }
-                        isWaiting -> Row(
+                        isWaitingInput -> Surface(
+                            color = ClawColors.WarningBg,
+                            shape = ClawDimens.BadgeShape,
+                            border = BorderStroke(1.dp, ClawColors.WarningBorder),
+                            modifier = Modifier.testTag("session_waiting_input_badge_${item.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                PulsingStatusDot(color = ClawColors.Warning, sizeDp = 6)
+                                Text(
+                                    text = "等回答",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = ClawColors.Warning,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        isWaitingApproval -> Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {

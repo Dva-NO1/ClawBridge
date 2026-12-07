@@ -1,8 +1,8 @@
 # ClawBridge iOS 客户端（`ios/`）详细安装、配对与使用指南
 
-> 返回仓库首页：[../README.md](../README.md) ｜ Android 手机端指南：[../android/README.md](../android/README.md) ｜ iOS 平台受限项与合规替代方案说明（P1–P7）：[../docs/IOS_PLATFORM_ALTERNATIVES.md](../docs/IOS_PLATFORM_ALTERNATIVES.md)
+> 返回仓库首页：[../README.md](../README.md) ｜ Android 手机端指南：[../android/README.md](../android/README.md) ｜ Windows 电脑端指南：[../bridge/README.md](../bridge/README.md) ｜ iOS 平台受限项与合规替代方案说明（P1–P7）：[../docs/IOS_PLATFORM_ALTERNATIVES.md](../docs/IOS_PLATFORM_ALTERNATIVES.md)
 
-`ios/` 是基于 **Swift 5.9 + SwiftUI** 开发的原生 iOS / iPadOS 客户端（Bundle ID `com.clawbridge.mobile`，当前版本 **`v2.3.5`** / Build `20305`，最低支持 **iOS 16.0+**，与 Android v2.3.5 核心能力 1:1 对齐，并深度适配 iOS 原生扩展与安全能力）。
+`ios/` 是基于 **Swift 5.9 + SwiftUI** 开发的原生 iOS / iPadOS 客户端（Bundle ID `com.clawbridge.mobile`，当前 App 版本 **`v2.3.5`** / Build `20305`，最低支持 **iOS 16.0+**；底层 `ClawBridgeProtocol` 已同步升级至 **Protocol v1 全量 55 种消息类型与 171 条跨端黄金测试向量**，搭配 `v2.3.7+` Windows 桌面桥可直接原生触发 `/swarm`、`/goal`、`$skill` 与 `@file` 结构化指令）。
 
 装上它后，你可以在同一 Wi-Fi 下**免服务器 1ms 局域网直连**电脑，或出门用 **5G / 4G 流量经自建 VPS 中继**随时管理电脑上的 **Antigravity**、**Codex CLI** 与 **DSH（DeepSeek Harness）** 三大桌面客户端会话、新建项目、使用桌面同款 `/` `$` `@` 符号自动补全发提示词、双向传图/传文件、查看四池剩余配额，以及使用 **4–6 位安全 PIN + Face ID / Touch ID** 完成高风险命令审批。
 
@@ -64,7 +64,7 @@
 1. 将本仓库 Fork 到你自己的 GitHub 账号（或直接进入已启用 Actions 的仓库页面）。
 2. 打开仓库顶部的 **Actions** 标签页，在左侧工作流列表选中 **`Build Unsigned iOS IPA`**。
 3. 点击右侧 **Run workflow** 手动触发（或推送 `ios/` 改动自动触发），等待两个阶段全部变绿（约 8~15 分钟）：
-   - `Protocol Vectors & Static Security Audit`（跨平台协议向量校验 + 31 项静态安全与括号审计）
+   - `Protocol Vectors & Static Security Audit`（跨平台 55 类协议帧 / 171 条黄金向量校验 + 35 项静态安全与括号审计）
    - `Simulator XCTest (A-F) & Unsigned Release IPA`（6 组 SwiftPM 单元测试 + `arm64` Release IPA 打包与完整性校验）
 4. 在本次构建页面底部的 **Artifacts** 区域下载 **`ClawBridge-iOS-v2.3.5-unsigned-ipa`**，解压后即可获得：
    - `ClawBridge-iOS-v2.3.5-unsigned.ipa`
@@ -132,11 +132,11 @@ xcodebuild test \
   -destination "platform=iOS Simulator,name=iPhone 16" \
   CODE_SIGNING_ALLOWED=NO
 
-# 2. 在仓库根目录运行跨平台协议向量校验与 31 项静态安全审计（Windows / macOS / Linux 均可）
+# 2. 在仓库根目录运行跨平台协议向量校验（55 类消息 / 171 条向量）与 35 项静态安全审计（Windows / macOS / Linux 均可）
 cd ..
 npm ci --prefix bridge
-node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all
-node ios/Verification/E2EHarness/audit-ios-sources.mjs
+PYTHONDONTWRITEBYTECODE=1 node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all
+node ios/Verification/E2EHarness/audit-ios-sources.mjs --ci
 ```
 
 ---
@@ -216,6 +216,60 @@ App 的全部设置与凭证分别持久化在本地设置存储、App Group 共
    - **锁屏与桌面小组件**：长按 iPhone 锁屏或主屏幕点 `+` 搜索 `ClawBridge` 即可添加状态与配额小组件；
    - **系统分享扩展**：在系统相册 / Safari / 备忘录 / 文件中点「分享 → 发送到 ClawBridge」，直接选择电脑最近会话投递内容；
    - **Siri 与快捷指令**：在系统「快捷指令」App 搜索 `ClawBridge` 或绑定 iPhone Action Button，一键语音查配额、看待审批或发快捷指令。
+
+### 6.1 手把手操作：在 iOS 对话框发送原生 `/swarm`、`/goal`、`$skill`、`@file` 指令
+
+当 iPhone / iPad 连接至 **`v2.3.7+` Windows 桌面桥（`bridge/`）** 时，你在 iOS 聊天框通过 `chat.send` 发出的结构化指令会由桌面桥直接转换为官方双步 ConnectRPC 作用域载荷（`SlashCommandScopeItem`、`RecipeScopeItem`、`PathScopeItem`），在电脑端 100% 原生激活多智能体蜂群与目标强校验续跑：
+
+1. **连续点选组合指令的具体步骤**：
+   - 进入任意 **Antigravity** 会话详情页，轻点底部输入框（离线状态下亦可正常编辑草稿并弹出本地缓存候选）；
+   - 在**整条消息的最开头（索引 0）**输入 **`/`**，上方立即弹出 `SymbolAutocompletePopupView` 命令候选栏，点选如 **`/swarm`**（自动插入 `/swarm ` 并保持键盘不收起）；
+   - 紧接着继续输入 **`/`** 点选 **`/goal`**，或输入 **`$`** 点选电脑已安装的技能（如 **`$ui-ux-pro-max`**）；
+   - 输入任务描述，并在需要引用工作区文件或目录的位置输入 **`@`** 点选相对路径（如 **`@README.md`**），最终组合成例如：
+     ```text
+     /swarm /goal $ui-ux-pro-max 审查 @README.md 并补充 iOS 侧载步骤说明
+     ```
+   - 点击右侧发送按钮（若开启了「发送消息也需要 PIN 校验」，通过 Face ID / Touch ID 或 4–6 位 PIN 单次验证后即刻发出）。
+2. **严格行首前缀触发规则（Index-0 Leading-Prefix Rule）**：
+   - **✅ 正常触发**：所有 `/` 命令与 `$skill名` **必须位于整条消息最开头的空白分隔前缀序列中**（重复命令按首次出现顺序自动去重，也可单独发送 `/compact` 触发服务端上下文压缩）。
+   - **📝 句中零误触**：一旦进入普通正文、标题、引用或反引号代码块（例如发送 `请写一段文字对比 /swarm 和 /goal 的适用场景`），句中的 `/swarm` 与 `/goal` 会安全保留为普通字面文本，**绝不误触发蜂群或目标模式**。
+   - **📁 `@相对路径` 规则**：可在消息任意非反引号代码块位置使用，仅当路径在当前电脑项目工作区内真实存在时才挂载为 `PathScopeItem`；不存在的路径、越界路径（`../outside`）、邮箱或 `@coordinator` 自动作为普通文本发送。
+3. **当前 iOS（`v2.3.5`）与 Android（`v2.3.7`）界面呈现差异说明**：
+   - **底层执行能力 100% 一致**：两端均由同一个桌面桥执行原生结构化 `SendUserCascadeMessage`，同样生成 `.system_generated/swarm/` 与激活 Go 服务端 `goal_stop` 钩子。
+   - **UI 控件说明**：iOS `v2.3.5` 提供完整的 `/` `$` `@` 实时符号候选弹窗（`SymbolAutocompletePopupView`）与 `chat.ack` 失败 45 秒乐观气泡自动回滚恢复草稿；输入框上方的可视化结构化胶囊芯片栏（`ComposerStructuredTokensRow`）与已发送气泡顶部的独立命令徽章行目前为 Android `v2.3.7+` 新增 UI 特性。
+4. **为什么 `/usage`、`/mcp`、`/skills`（及 `/feedback`、`/btw`、`/help`）不能在聊天框发送？以及 iOS 原生替代方案**：
+   - **技术原因**：`/feedback`、`/btw`、`/help` 是桌面 Electron 本地弹窗/侧栏拦截动作，`/usage`、`/mcp`、`/skills` 是 `agy` 终端 TUI 专属本地命令——Antigravity `LanguageServerService/GetSlashCommands` 均无对应服务端会话 RPC。若在消息行首发送这些命令，桌面桥会返回 `chat.ack`（`ok: false, code: "unsupported_slash_command"`），iOS 会自动回滚乐观气泡、保留输入框草稿并弹出明确提示，绝不静默伪造为普通聊天。
+   - **iOS 端一键替代方案**：
+     - 查 `/usage`（配额）→ 直接看 App **「首页」四池剩余配额进度条**、**iOS 锁屏/桌面小组件（Widget）**，或对 Siri 说 **「查询 ClawBridge 剩余配额」**；
+     - 查 `/skills`（已安装技能）→ 在聊天输入框直接键入 **`$`**，候选弹窗即实时列出电脑已安装的全部 Skill 及一句话说明（点弹窗右上角刷新可同步最新安装的技能）；
+     - 管 `/mcp` / 插件 → 在聊天框发送 **`/plugin`**（或 `$plugin`），或在电脑桌面侧栏管理；
+     - 旁路提问 `/btw` → 在「会话」页点击右上角 **`+ 新建`** 开启独立会话。
+
+#### 远程指令与符号支持矩阵（iOS / Android / 桌面端 / Agent CLI 全量对照）
+
+| 指令 / 符号类别 | 桌面端手打 | Agent CLI (`task send` & `task message`) | 手机端 (`chat.send`：iOS & Android) | 触发位置规则 | 底层 ConnectRPC 载荷与平台级生效证据 | 不支持原因 / 移动端替代方案 |
+| :--- | :---: | :---: | :---: | :--- | :--- | :--- |
+| **1. `/swarm`**（原生多智能体蜂群） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀**（句中 `/swarm` 绝不触发） | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SKILL`, `native_swarm`）｜生成 `.system_generated/swarm/{swarm.json,members.json,board.jsonl}` | 全端原生支持；桌面桥通过递归 SQLite 子代追踪嵌套蜂群成员 |
+| **2. `/goal`**（长时目标强校验续跑） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀**（句中 `/goal` 绝不触发） | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SYSTEM`, `icon: "timer"`）｜激活 Go 服务端 `goal_stop` 钩子直至输出 `<!-- GOAL_COMPLETE -->` | 全端原生支持，无需替代方案 |
+| **3. 其他 8 个服务端内置系统命令**（`/plan`、`/grill-me`、`/boost`、`/teamwork`、`/learn`、`/compact`、`/schedule`、`/browser`） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀** | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SYSTEM`；`/compact` 触发服务端 `CHECKPOINT` 压缩） | 全端原生支持 |
+| **4. 服务端技能型 `/` 命令与 `$skillName` 引用**（`/automation`、`/plugin` 及全部已安装 Skill） | ✅ 支持（输 `/skill名`） | ✅ 支持（`/skill名` 与 `$skill名` 同效） | ✅ 支持（`/` 与 `$` 候选栏均支持） | **严格行首空白分隔前缀**（桥端自动将行首 `$skill名` 映射为 `SLASH_COMMAND_TYPE_SKILL`） | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SKILL`）｜`GetSlashCommands` 动态拉取并注入 `<SKILL>` | 全端原生支持；未知 `$token` 安全保留为普通文本 |
+| **5. 旧版工作流 `/workflow名`**（`.agents/workflows/*.md`） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀** | `RecipeScopeItem`（`GetAllWorkflows` → `item.recipe`）｜注入 `[Workflow]` 元数据 | 全端原生支持；亦可用 `$migrate-workflows` 迁移为 `SKILL.md` |
+| **6. 工作区文件 / 目录引用 `@相对路径`**（如 `@README.md`、`@docs`） | ✅ 支持 | ✅ 支持（行首 `@` 用 `--prompt-text`） | ✅ 支持（输入 `@` 弹候选） | **消息任意非代码块位置**，仅限工作区内真实存在的路径 | `PathScopeItem`（`item.file` / `item.directory` + `workspaceUrisToRelativePaths`） | 全端原生支持；越界/不存在路径自动保留为普通文本 |
+| **7. 桌面本地 UI 拦截型命令**（`/feedback`、`/btw`、`/help`） | 🖥️ 仅桌面手打支持 | ❌ 不支持（退出码 `2` `UNSUPPORTED_SLASH_COMMAND`） | ❌ 不支持（`chat.ack` 返回 `unsupported_slash_command` 并回滚草稿） | 行首前缀出现时前置拦截（句中提及正常发送） | **无服务端载荷**（Electron 本地弹窗/侧栏动作） | **替代方案**：旁路提问新建会话；用法咨询发 `$antigravity-guide`；反馈在桌面提交 |
+| **8. `agy` 终端 TUI 专属命令**（`/usage`、`/mcp`、`/skills`） | ❌ 桌面 GUI 不支持 | ❌ 不支持（退出码 `2` `UNSUPPORTED_SLASH_COMMAND`） | ❌ 不支持（`chat.ack` 返回 `unsupported_slash_command` 并回滚草稿） | 行首前缀出现时前置拦截（句中提及正常发送） | **无服务端载荷**（`agy` TUI 专属本地命令） | **替代方案**：配额看首页四池看板/小组件/Siri；技能敲 `$` 候选栏；插件发 `/plugin` |
+
+### 6.2 Antigravity `ask_question`（`waiting_input`）在 iOS 端的协议支持（55 类全对齐）与当前交互说明
+
+1. **Protocol v1 全量 55 类协议帧与 171 条黄金测试向量 100% 对齐**：
+   - `ios/Sources/ClawBridgeProtocol/` 已完整实现包括 `#28e session.question.answer`、`#28f session.question.ack`、`session.stream` 顶层 `pendingQuestion`（`PendingQuestionPayload` / `PendingQuestionItem` / `PendingQuestionOption`）以及 `event.notify`（`category: "question.pending"`）在内的全部 **55 种 Protocol v1 协议帧**，并通过 `run-proto-audit.mjs --module all` 171 条跨端黄金测试向量严格校验。
+2. **当前 iOS 客户端（`v2.3.5` UI）收到 `ask_question` 时的运行表现与作答方式**：
+   - **通知与流解码零报错**：当电脑端 Antigravity 调用 `ask_question` 暂停等待选择方案时，iPhone 会正常接收 **`💬 等待您的回答 · <项目名>`** 推送提醒，且 `session.stream`（`status: "waiting_input"`）在 iOS 端安全解码、不会产生任何未知帧或断流异常。
+   - **交互式回答卡片当前状态与推荐作答途径**：对话流内嵌的点选式 `PendingQuestionCard` 交互卡片目前已在 **Android 客户端（`v2.3.6+`）** 落地，iOS `v2.3.5` SwiftUI 聊天页暂未渲染该点选卡片。当会话处于 `ask_question` 等待回答时：
+     - **请勿直接在普通聊天输入框发送文字尝试回答**（因为 Antigravity 挂起的工具步 `CORTEX_STEP_STATUS_WAITING` 必须通过 `HandleCascadeUserInteraction` 消费，普通 `chat.send` 无法解除工具挂起）；
+     - 你可以通过以下任一方式完成作答（ClawBridge 原生支持 Android + iOS 多设备同时在线且零互踢）：
+       1. 在同时配对在线的 **Android 手机** 上点击 `PendingQuestionCard` 选项或输入自由文本一键提交；
+       2. 若该任务由 Agent 版发起，通过 **`clawbridge-agent task answer --id <taskId> --option <1..N>`**（或 `--text "..."`）无头提交；
+       3. 直接在 **Windows 电脑 Antigravity 窗口** 点击选项作答 —— 一旦任一端完成提交，iOS 对话页会立即实时续接后续生成流，并在任务结束时正常推送 `✅ 任务已完成` 通知。
 
 ---
 

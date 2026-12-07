@@ -59,6 +59,33 @@ export function getHostConfigPath(dataDir = getAgentDataDir()) {
   return path.join(dataDir, 'config.json');
 }
 
+export function resolveAutoAnswerRecommendedMinutes(onDiskValue, envValue = process.env.CLAWBRIDGE_AGENT_AUTO_ANSWER_MINUTES) {
+  if (envValue !== undefined && String(envValue).trim() !== '') {
+    const parsedEnv = Number(String(envValue).trim());
+    if (Number.isFinite(parsedEnv) && parsedEnv >= 0) {
+      return parsedEnv;
+    }
+    console.warn(
+      `[ClawBridge-Agent] Invalid CLAWBRIDGE_AGENT_AUTO_ANSWER_MINUTES="${envValue}" (expected finite number >= 0); falling back to 0.`
+    );
+    return 0;
+  }
+
+  if (
+    onDiskValue !== undefined &&
+    onDiskValue !== null &&
+    typeof onDiskValue !== 'boolean' &&
+    String(onDiskValue).trim() !== ''
+  ) {
+    const parsedDisk = Number(onDiskValue);
+    if (Number.isFinite(parsedDisk) && parsedDisk >= 0) {
+      return parsedDisk;
+    }
+  }
+
+  return 0;
+}
+
 export function loadHostConfig(dataDir = getAgentDataDir()) {
   fs.mkdirSync(dataDir, { recursive: true });
   const cfgPath = getHostConfigPath(dataDir);
@@ -108,6 +135,9 @@ export function loadHostConfig(dataDir = getAgentDataDir()) {
       detectAntigravityExePath(),
     launchTimeoutMs: Number(onDisk.launchTimeoutMs || 45_000),
     maxTaskRuntimeMs: Number(onDisk.maxTaskRuntimeMs || 2 * 60 * 60 * 1000),
+    autoAnswerRecommendedMinutes: resolveAutoAnswerRecommendedMinutes(
+      onDisk.autoAnswerRecommendedMinutes
+    ),
   };
 
   if (!fs.existsSync(cfgPath)) {

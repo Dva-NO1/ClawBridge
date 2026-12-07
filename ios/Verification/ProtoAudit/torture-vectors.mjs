@@ -1,8 +1,9 @@
 /**
  * Independent Verifier Torture Vectors for Protocol v1 (`verifier-proto`)
  *
- * Covers all 53 Protocol v1 wire types (51 v2.3.2 baseline + `symbol.manifest.get` / `symbol.manifest.data`)
- * + all 8 v1.1 dual-signed clarifications:
+ * Covers all 55 Protocol v1 wire types (51 v2.3.2 baseline + `symbol.manifest.get`/`symbol.manifest.data`
+ * + `session.question.answer`/`session.question.ack`)
+ * + all 9 dual-signed clarifications:
  *   1. `artifact.data` `canDownloadFile` (and legacy `canDownload`) + error sparse frame
  *   2. Top-level companion `approval.pending` frame
  *   3. `approval.list` `createdAt` (missing `ts`) + fail-closed `riskLevel`
@@ -11,9 +12,10 @@
  *   6. `DshQuota` string balances, sparse `metrics.data` (`enabled:false` & `available:false`), `event.notify` `assistant.persona` & explicit `null` fields
  *   7. URL normalizer, bare IPv4 detection, LAN host parser, SHA-256(saltHex:pin), project name sanitizer, smart network state machine
  *   8. Dynamic Symbol Manifest (`symbol.manifest.get` -> `symbol.manifest.data`): full, empty, unicode paths, and missing optional fields
+ *   9. Antigravity Interactive Question (`session.stream` `pendingQuestion`, `session.question.answer` -> `session.question.ack`, `event.notify` `question.pending`)
  */
 
-export const EXPECTED_53_MESSAGE_TYPES = [
+export const EXPECTED_55_MESSAGE_TYPES = [
   // 3.1 Connection, Auth, Pairing & Presence (15)
   'hello',
   'hello.ack',
@@ -30,7 +32,7 @@ export const EXPECTED_53_MESSAGE_TYPES = [
   'client.mode',
   'ping',
   'pong',
-  // 3.2 Sessions, Symbol Manifest, Chat, Models & Project Creation (16)
+  // 3.2 Sessions, Symbol Manifest, Interactive Questions, Chat, Models & Project Creation (18)
   'session.list.get',
   'session.list',
   'session.open',
@@ -38,6 +40,8 @@ export const EXPECTED_53_MESSAGE_TYPES = [
   'session.close',
   'symbol.manifest.get',
   'symbol.manifest.data',
+  'session.question.answer',
+  'session.question.ack',
   'model.list.get',
   'model.list',
   'session.model.set',
@@ -72,6 +76,8 @@ export const EXPECTED_53_MESSAGE_TYPES = [
   'protocol.error',
 ];
 
+export const EXPECTED_53_MESSAGE_TYPES = EXPECTED_55_MESSAGE_TYPES;
+
 /**
  * Exact allowed outbound JSON keys for Phone -> Relay/Bridge frames (Android v2.3.2).
  * ANY extra key emitted by iOS is a hard redline violation ("严禁新增安卓版没有的协议字段").
@@ -98,6 +104,10 @@ export const OUTBOUND_ALLOWED_KEYS = {
   'symbol.manifest.get': {
     required: ['sessionId', 'source'],
     optional: ['workspacePath'],
+  },
+  'session.question.answer': {
+    required: ['sessionId', 'source', 'questionId'],
+    optional: ['questionIndex', 'optionIndex', 'optionIndices', 'selectedOptionIds', 'text', 'answers'],
   },
   'model.list.get': { required: ['force'], optional: [] },
   'session.model.set': {
@@ -258,6 +268,41 @@ export const VERIFIER_TORTURE_ENVELOPES = [
         sessionId: 'sess-codex-01',
         source: 'codex',
         workspacePath: 'C:/Users/DevUser/Desktop/mobile-workspace',
+      },
+    },
+  },
+  {
+    id: 'torture-out-session-question-answer-option',
+    direction: 'outbound',
+    envelope: {
+      v: 1,
+      type: 'session.question.answer',
+      reqId: '11111111-1111-4111-8111-111111111108',
+      ts: 1796375600008,
+      payload: {
+        sessionId: '001dee2b-1aed-46fd-9930-7ee5080140d6',
+        source: 'antigravity',
+        questionId: 'traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2',
+        questionIndex: 0,
+        optionIndex: 1,
+        optionIndices: [1],
+      },
+    },
+  },
+  {
+    id: 'torture-out-session-question-answer-free-text',
+    direction: 'outbound',
+    envelope: {
+      v: 1,
+      type: 'session.question.answer',
+      reqId: '11111111-1111-4111-8111-111111111109',
+      ts: 1796375600009,
+      payload: {
+        sessionId: '001dee2b-1aed-46fd-9930-7ee5080140d6',
+        source: 'antigravity',
+        questionId: 'traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2',
+        questionIndex: 0,
+        text: 'Custom profile: RelWithDebInfo + LTO',
       },
     },
   },
@@ -645,6 +690,103 @@ export const VERIFIER_TORTURE_ENVELOPES = [
         commands: [
           { name: 'swarm' },
         ],
+      },
+    },
+  },
+  {
+    id: 'torture-in-session-stream-pending-question',
+    direction: 'inbound',
+    envelope: {
+      v: 1,
+      type: 'session.stream',
+      reqId: '22222222-2222-4222-8222-222222222218',
+      ts: 1796375600118,
+      payload: {
+        ok: true,
+        mode: 'snapshot',
+        session: {
+          id: '001dee2b-1aed-46fd-9930-7ee5080140d6',
+          source: 'antigravity',
+          title: 'AskQuestion Torture',
+          project: 'mobile-workspace',
+          workspacePath: 'C:/Users/DevUser/Desktop/mobile-workspace',
+          preview: 'Which build profile should we use?',
+          status: 'waiting_input',
+          stepCount: 3,
+          subagentCount: 0,
+          runningSubagentCount: 0,
+          updatedAt: 1796375600118,
+          currentModelId: 'gemini-3.1-pro',
+          currentModelLabel: 'Gemini 3.1 Pro',
+        },
+        availableModels: [],
+        messages: [],
+        subagents: [],
+        artifacts: [],
+        pendingQuestion: {
+          questionId: 'traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2',
+          sessionId: '001dee2b-1aed-46fd-9930-7ee5080140d6',
+          source: 'antigravity',
+          trajectoryId: '6126f2d5-638e-4d9e-a12a-7446ef67a875',
+          stepIndex: 2,
+          toolCallId: 'call_15857402629540449815',
+          allowFreeText: true,
+          ts: 1796375600118,
+          questions: [
+            {
+              index: 0,
+              question: 'Which build profile should we use?',
+              isMultiSelect: false,
+              allowFreeText: true,
+              recommendedOption: 1,
+              options: [
+                {
+                  index: 1,
+                  id: '1',
+                  label: 'Release optimized',
+                  description: '',
+                  rawValue: '(Recommended) Release optimized',
+                  isRecommended: true,
+                },
+              ],
+            },
+          ],
+        },
+        ts: 1796375600118,
+      },
+    },
+  },
+  {
+    id: 'torture-in-session-question-ack-ok',
+    direction: 'inbound',
+    envelope: {
+      v: 1,
+      type: 'session.question.ack',
+      reqId: '22222222-2222-4222-8222-222222222219',
+      ts: 1796375600119,
+      payload: {
+        ok: true,
+        sessionId: '001dee2b-1aed-46fd-9930-7ee5080140d6',
+        source: 'antigravity',
+        questionId: 'traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2',
+      },
+    },
+  },
+  {
+    id: 'torture-in-session-question-ack-already-answered',
+    direction: 'inbound',
+    envelope: {
+      v: 1,
+      type: 'session.question.ack',
+      reqId: '22222222-2222-4222-8222-222222222220',
+      ts: 1796375600120,
+      payload: {
+        ok: false,
+        sessionId: '001dee2b-1aed-46fd-9930-7ee5080140d6',
+        source: 'antigravity',
+        questionId: 'traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2',
+        code: 'already_answered',
+        error: '该问题已被其他设备回答',
       },
     },
   },

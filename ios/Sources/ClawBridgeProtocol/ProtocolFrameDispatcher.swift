@@ -18,6 +18,7 @@ public enum ProtocolInboundEvent: Sendable, Equatable {
     case chatAck(ChatAckPayload)
     case projectCreateAck(ProjectCreateAckPayload)
     case symbolManifestData(SymbolManifestDataPayload)
+    case sessionQuestionAck(SessionQuestionAckPayload)
     case projectsConfigData(ProjectsConfigDataPayload)
     case quotaData(QuotaDataPayload)
     case metricsData(SessionMetricsPayload)
@@ -50,6 +51,7 @@ public enum ProtocolOutboundRequest: Sendable, Equatable {
     case quickCommand(QuickCommandPayload)
     case projectCreate(ProjectCreatePayload)
     case symbolManifestGet(SymbolManifestGetPayload)
+    case sessionQuestionAnswer(SessionQuestionAnswerPayload)
     case projectsConfigGet(EmptyPayload)
     case projectsConfigSet(ProjectsConfigSetPayload)
     case quotaGet(QuotaGetPayload)
@@ -419,6 +421,8 @@ public struct ProtocolFrameDispatcher: Sendable {
             return .inbound(.projectCreateAck(try decoder.decode(ProjectCreateAckPayload.self, from: payloadData)))
         case .symbolManifestData:
             return .inbound(.symbolManifestData(try decoder.decode(SymbolManifestDataPayload.self, from: payloadData)))
+        case .sessionQuestionAck:
+            return .inbound(.sessionQuestionAck(try decoder.decode(SessionQuestionAckPayload.self, from: payloadData)))
         case .projectsConfigData:
             return .inbound(.projectsConfigData(try decoder.decode(ProjectsConfigDataPayload.self, from: payloadData)))
         case .quotaData:
@@ -475,6 +479,8 @@ public struct ProtocolFrameDispatcher: Sendable {
             return .outbound(.projectCreate(try decoder.decode(ProjectCreatePayload.self, from: payloadData)))
         case .symbolManifestGet:
             return .outbound(.symbolManifestGet(try decoder.decode(SymbolManifestGetPayload.self, from: payloadData)))
+        case .sessionQuestionAnswer:
+            return .outbound(.sessionQuestionAnswer(try decoder.decode(SessionQuestionAnswerPayload.self, from: payloadData)))
         case .projectsConfigGet:
             return .outbound(.projectsConfigGet(try decoder.decode(EmptyPayload.self, from: payloadData)))
         case .projectsConfigSet:

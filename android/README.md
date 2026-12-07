@@ -2,7 +2,7 @@
 
 > 返回仓库首页：[../README.md](../README.md) ｜ Windows 电脑端指南：[../bridge/README.md](../bridge/README.md) ｜ VPS 中继指南：[../relay/README.md](../relay/README.md) ｜ AI 自动化部署手册：[../docs/AGENT_DEPLOY.md](../docs/AGENT_DEPLOY.md)
 
-`android/` 是基于 **Kotlin + Jetpack Compose** 开发的原生 Android 客户端（包名 `com.clawbridge.mobile`，最低支持 Android 8.0 / `minSdk 26`）。装上它后，你可以在同一 Wi-Fi 下**免服务器 1ms 局域网直连**电脑，或出门用 **5G 流量经自建 VPS 中继**随时查看电脑上的 **Antigravity** 与 **Codex** 会话、新建项目、发提示词（支持 `/` 命令、`$` Skill、`@` 文件自动弹窗补全）、上传图片/文件、切换模型以及接收锁屏通知与 PIN 安全审批。
+`android/` 是基于 **Kotlin + Jetpack Compose** 开发的原生 Android 客户端（包名 `com.clawbridge.mobile`，最低支持 Android 8.0 / `minSdk 26`）。装上它后，你可以在同一 Wi-Fi 下**免服务器 1ms 局域网直连**电脑，或出门用 **5G 流量经自建 VPS 中继**随时查看电脑上的 **Antigravity** 与 **Codex** 会话、新建项目、发提示词（支持 `/` 命令、`$` Skill、`@` 文件自动弹窗补全）、上传图片/文件、切换模型、接收锁屏通知与 PIN 安全审批，以及在远端 Antigravity 发起 `ask_question` 提问时接收 **「💬 等待您的回答」** 推送并在对话内直接点选编号选项或输入自由文本作答。
 
 ---
 
@@ -29,7 +29,7 @@
 2. 在手机文件管理器中点击该 APK 完成安装（首次侧载安装按系统提示允许「安装未知应用」；后续升级安装可直接覆盖，不会丢失已有配对与主题配置）。
 3. *(可选)* 如果手机已通过 USB 开启「USB 调试」连接电脑，也可在电脑终端用 ADB 一条命令安装并启动：
    ```bash
-   adb install -r ClawBridge-v2.2.2-android.apk
+   adb install -r ClawBridge-v2.3.7-android.apk
    adb shell am start -n com.clawbridge.mobile/.MainActivity
    ```
 
@@ -143,7 +143,7 @@ App 所有本地设置均持久化在 Jetpack `DataStore`（`clawbridge_settings
 | **安全审批 PIN 码 (`pinHash` + `pinSalt`)** | 未设置 | 设置 4~6 位数字安全 PIN（本地加盐 SHA-256 存储，不明文落盘）。所有被桌面桥识别为**高风险命令**（如删除目录、安装软件、执行脚本）的操作，必须在 App 内输入正确 PIN 才会放行执行。 |
 | **发送普通消息也要求验证 PIN (`requirePinForSend`)** | `false`（关闭） | 开启后，每次从手机发送聊天指令前也需校验安全 PIN（适合手机可能借给他人查看时开启防误触）。 |
 | **全局通知总开关 (`notificationsEnabled`)** | `true`（开启） | 控制前台常驻连接服务与审批提醒通知。 |
-| **任务完成推送通知 (`taskDoneNotifyEnabled`)** | `true`（开启） | 开启后，每当电脑上的 Antigravity 或 Codex 完成一轮回复，手机锁屏/通知栏会自动弹出任务标题与回复摘要，点击通知直接跳进对应会话页。 |
+| **任务完成与待回答推送通知 (`taskDoneNotifyEnabled`)** | `true`（开启） | 开启后：① 当 Antigravity 调用 `ask_question` 等待你做选择时（`question.pending`），锁屏/通知栏自动弹出 **「💬 等待您的回答」** 并附带 **「进App回答」** 快捷按钮直达该会话；② 每当 Antigravity 或 Codex 完成一轮回复（含从 `waiting_input` 回答后继续执行至 `done`），自动推送任务标题与回复摘要。 |
 | **夜间免打扰 (`dndEnabled` / `dndStart` / `dndEnd`)** | 关闭（默认时段 `23:30 ~ 07:00`） | 开启后在设定时间段内静音普通完成通知，避免夜间亮屏打扰。 |
 | **早晚定时摘要时间 (`morningSchedule` / `nightSchedule`)** | `07:30` / `23:00` | 配合桌面助理会话的每日早报/晚间汇总计划时间点。 |
 | **黑夜/白天模式与主题自由取色 (`themeConfig`)** | 深色模式 | 顶栏一键切换黑夜/白天模式；内置 10 套精选主题预设，并支持用 2D HSV 取色器独立微调背景、卡片、导航栏、主按钮、强调色与聊天气泡共六大区域颜色。 |
@@ -155,17 +155,57 @@ App 所有本地设置均持久化在 Jetpack `DataStore`（`clawbridge_settings
 
 1. **首页（配额与待办总览）**：
    - 顶部实时展示当前走的是「内网直连」还是「外网中继」、往返延迟（ms）与桌面在线状态；
-   - 中部展示待人工审批命令卡片（低风险一键放行，高风险点击验证 PIN 放行）；
+   - 中部展示待办计数与待人工审批命令卡片（统计包含命令审批与 **`waiting_input`「等回答」** 会话；低风险命令一键放行，高风险点击验证 PIN 放行）；
    - 下方独立展示 **Antigravity（Gemini / Claude 5h & 7d）** 与 **Codex（OpenAI 5h & 7d）** 绿色剩余额度进度条与重置倒计时，下拉页面即可强制刷新。
-2. **会话页（多客户端管理与新建项目）**：
-   - 顶部大工作区卡片一眼区分桌面软件来源（全部 / Antigravity / Codex 等），下方按进行中、待确认、已完成分组展示；
+2. **会话页（多客户端管理、「等回答」优先级与新建项目）**：
+   - 顶部大工作区卡片一眼区分桌面软件来源（全部 / Antigravity / Codex 等，实时统计运行中与待确认/等回答计数），下方支持 `全部状态 / 进行中 / 待确认 / 已完成` 标签筛选（其中 `waiting_input` 会话自动归入 **「待确认」** 筛选组、优先置前排序，并在会话行显式展示醒目的 **「等回答」** 状态徽章）；
    - 支持顶部关键词实时搜索、`时间 | 项目` 视图切换、**长按任意会话置顶/取消置顶**；
    - 点击右上角 **「+ 新建」**，输入文件夹名称、选择目标引擎（Antigravity 或 Codex）与初始模型，即可直接在电脑指定工作区创建新项目并开启对话。
-3. **对话详情页（符号自动补全、传文件、切模型与一键回到底部）**：
-   - **桌面同款符号候选弹窗**：在输入框行首或空格后输入 **`/`** 自动弹出内置命令候选（如 `/swarm`、`/goal`、`/plan` 等），输入 **`$`** 自动弹出电脑已安装的所有 Skill 候选（含一句话说明），输入 **`@`** 自动弹出当前项目工作区文件相对路径候选；点选后自动补空格，支持 `/swarm /goal $ui-ux-pro-max` 连续点选组合发送！
+3. **对话详情页（交互式 `PendingQuestionCard` 问答、符号自动补全、传文件与切模型）**：
+   - **交互式问题回答卡片（`PendingQuestionCard` + 快捷跳转条）—— 手把手无头回答 `ask_question`**：
+     当电脑端 Antigravity 调用内置 `ask_question` 工具暂停询问构建/设计方案时，手机无需远程桌面即可按以下 4 步闭环作答：
+     1. **接收锁屏通知或从列表定位**：手机锁屏/通知栏会立即弹出 **`💬 等待您的回答 · <项目名>`**（`question.pending`），点击通知上的 **「进App回答」** 即可直达该会话（或在「首页」待办计数、「会话 → 待确认」筛选中找到标有醒目 **「等回答」** 徽章的会话，支持 `SessionDetailCache` 双层缓存 `0ms` 秒开恢复）；
+     2. **定位到 `PendingQuestionCard`**：进入对话页后底部自动展开 **`PendingQuestionCard`**（顶栏同步展示 **「等回答」** 状态；若你正向上翻阅历史记录或处于其他子标签页，点击顶部悬停的 **`PendingQuestionJumpStrip`** 即可一键滚回待答卡片）；
+     3. **点选编号选项或填写自由文本**：
+        - **单选题**：点击 `1..N` 编号单选行（带 `(Recommended)` 的选项高亮标注 **「推荐」** 角标）；
+        - **多选题（`isMultiSelect: true`）**：勾选一个或多个 `1..N` 复选框选项；
+        - **自定义自由文本**：若预设选项均不满足需求，直接在卡片底部的 **「其他 / 输入自由文本回答...」** 输入框填写自定义方案（单选题下输入自由文本会自动清空已选单选项）；多问题问卷可在同一张卡片内逐题完成选择；
+     4. **点击「提交回答」无头恢复执行**：点击按钮（若设置页开启了 `requirePinForSend`，校验 PIN 后发出）即发送 `session.question.answer`，由桌面桥调用官方 `HandleCascadeUserInteraction` 解除挂起。收到 `session.question.ack`（`ok: true`）后卡片自动收起并提示 **「已提交回答，任务继续执行」**；若另一部同时在线的手机或电脑端已先行作答（`already_answered` / `no_pending_question`），则优雅提示 **「该问题已被处理」** 并自动同步最新对话流。
+   - **桌面同款符号候选弹窗、输入框结构化胶囊芯片（`ComposerStructuredTokensRow`）与发送气泡命令徽章（`UserMessageBubble`）—— 手把手发送原生 `/swarm`、`/goal`、`$skill`、`@file`**：
+     1. **按行首前缀规则连续点选组合指令**：
+        - 在输入框**最开头（索引 0）或行首连续空格后**输入 **`/`** 自动弹出内置与工作流命令候选（如 `/swarm`、`/goal`、`/plan`、`/compact` 等），输入 **`$`** 自动弹出电脑已安装的所有 Skill 候选（含一句话说明），在任意非代码块位置输入 **`@`** 自动弹出当前项目工作区文件/目录相对路径候选；
+        - 点选任意候选会自动补齐尾随空格且不收起软键盘，支持连续点选组合发送，例如：
+          ```text
+          /swarm /goal $ui-ux-pro-max 优化 @README.md 的章节排版并自检链接
+          ```
+        - **严格行首前缀铁律**：只有位于整条消息最开头空白分隔前缀中的 `/` 命令与 `$skill名` 才会触发原生结构化执行（如生成 `.system_generated/swarm/` 蜂群与激活 `goal_stop` 强校验续跑）；正文句中或代码块内出现的 `/swarm`（如 `请解释 /swarm 和 /goal 的区别`）不会生成命令芯片，也**绝不会误触发**。
+     2. **输入框结构化胶囊芯片预览（`ComposerStructuredTokensRow`）**：
+        - 输入框正上方实时渲染矢量图标胶囊芯片（`/swarm` 闪电图标、`/goal` 旗帜图标、普通 `/命令` 终端图标、`$skill` 星芒图标、`@file` 文档图标），点击任意芯片右侧 **`×`** 即可一键从草稿中移除；
+        - 当行首输入 `/usage`、`/mcp`、`/skills`、`/feedback`、`/btw`、`/help` 时，芯片栏立即以**琥珀色「仅桌面端」警示芯片**直观提醒该命令不支持远程会话下发。
+     3. **已发送气泡命令徽章与无闪烁去重（`UserMessageBubble`）**：
+        - 消息发出后，用户气泡顶部自动渲染高对比度等宽胶囊命令/技能徽章行（单独发送 `/compact` 等无正文指令时自动隐藏空白正文行，长按「复制 / 选词」仍保留完整原始指令文本）；
+        - `SessionDetailCache` 双层缓存支持徽章 `0ms` 秒开恢复，并对客户端行首 `$skill` ⇄ 服务端回显 `/skill` 以及 `@[relPath]` ⇄ `@relPath` 做双向归一化对齐，彻底消除重复乐观气泡。
+     4. **为什么 `/usage`、`/mcp`、`/skills` 等仅限桌面端/TUI？以及手机端直接替代方式**：
+        - `/usage`、`/mcp`、`/skills` 属于 `agy` 终端 TUI 本地命令，`/feedback`、`/btw`、`/help` 属于桌面 Electron 本地弹窗/侧栏拦截命令，`LanguageServerService/GetSlashCommands` 均无对应服务端会话 RPC；若强行在行首发送，桌面桥返回 `chat.ack`（`code: "unsupported_slash_command"`），App 会弹出明确原因提示并**自动回滚恢复你的输入草稿**。
+        - **手机端零命令行替代入口**：查配额直接看 **「首页」四池绿色剩余额度条**；查已安装技能直接在聊天框输入 **`$`** 浏览完整候选与说明；管理插件发送 **`/plugin`**；旁路新话题点击会话页右上角 **`+ 新建`**。
    - **一键回到当前对话**：当项目描述或历史消息很长、向上翻阅后，点击右下角悬浮跳转按钮即可一键滚回最新对话底部。
    - **模型切换与实时速率面板**：点击顶栏模型标签可实时切换当前会话模型；展开底栏上方的指标条可查看本轮 TTFT、解码 TPS、输出 Token 数、上下文占用百分比与预估花费。
    - **发图片 / 传文件 / 下载电脑产物**：点击输入框旁附件按钮可将手机相册图片或任意文件上传至电脑项目目录；对话中出现的文件链接可直接点击分片下载到手机本地。
+
+### 5.1 远程指令与符号支持矩阵（手机端 / 桌面端 / Agent CLI 全量对照）
+
+> **严格行首前缀触发规则（Index-0 Leading-Prefix Rule）**：所有 `/` 命令与 `$skill名` **必须写在消息开头的空白分隔前缀序列中**（自动按首次出现顺序去重）；一旦开始输入普通正文、标题、引用或反引号代码，句中出现的 `/swarm`、`/goal` 仅作普通文字发送，**绝不误触发**。`@相对路径` 可在消息任意非代码块位置引用工作区内真实存在的文件或目录。
+
+| 指令 / 符号类别 | 桌面端手打 | Agent CLI (`task send` & `task message`) | 手机端 (`chat.send`) | 触发位置规则 | 底层 ConnectRPC 载荷与平台级生效证据 | 不支持原因 / 替代方案与运行护栏（无空白项） |
+| :--- | :---: | :---: | :---: | :--- | :--- | :--- |
+| **1. `/swarm`**（原生多智能体蜂群） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀**（句中 `/swarm` 绝不触发） | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SKILL`, `native_swarm`）｜**证据**：`<brain>/<cid>/.system_generated/swarm/{swarm.json,members.json,board.jsonl}` 及子成员独立 `transcript.jsonl` 产生 | 三端全量原生支持；桌面桥递归统计嵌套蜂群子成员状态，确保全员 `[done]` 收敛 |
+| **2. `/goal`**（长时目标强校验续跑） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀**（句中 `/goal` 绝不触发） | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SYSTEM`, `icon: "timer"`）｜**证据**：`<ADDITIONAL_METADATA>` 注入 + Go 服务端 `goal_stop` 钩子自动拦截未输出 `<!-- GOAL_COMPLETE -->` 的回合强制续跑 | 三端全量原生支持，无需替代方案 |
+| **3. 其他 8 个服务端内置系统命令**（`/plan`、`/grill-me`、`/boost`、`/teamwork`、`/learn`、`/compact`、`/schedule`、`/browser`） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀** | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SYSTEM`；其中 `/compact` 触发服务端 `CORTEX_STEP_TYPE_CHECKPOINT` 上下文压缩） | 三端全量原生支持（单独发 `/compact` 时手机气泡仅展示干净的 `/compact` 徽章） |
+| **4. 服务端技能型 `/` 命令与 `$skillName` 引用**（`/automation`、`/plugin` 及全部已安装全局/工作区/插件 Skill，无论写 `/skill名` 还是 `$skill名`） | ✅ 支持（原生输 `/skill名`） | ✅ 支持（`/skill名` 与 `$skill名` 同效） | ✅ 支持（`/` 与 `$` 候选栏均支持） | **严格行首空白分隔前缀**（桌面原生仅认 `/skill名`；桌面桥自动将行首 `$skill名` 映射为同款 `SLASH_COMMAND_TYPE_SKILL`） | `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SKILL`）｜**证据**：`GetSlashCommands` 动态拉取并注入 `<SKILL>` 元数据 | 三端全量原生支持；手机端发送 `$skill名` 与服务端回显 `/skill名` 自动去重合并，未知 `$token` 安全保留为普通文本 |
+| **5. 旧版工作流 `/workflow名`**（`.agents/workflows/*.md`） | ✅ 支持 | ✅ 支持 | ✅ 支持 | **严格行首空白分隔前缀** | `RecipeScopeItem`（`GetAllWorkflows` → `item.recipe`）｜**证据**：注入 `[Workflow]` 元数据 | 三端全量原生支持；亦可用 `$migrate-workflows` 迁移为标准 `SKILL.md` |
+| **6. 工作区文件 / 目录引用 `@相对路径`**（如 `@README.md`、`@docs`） | ✅ 支持 | ✅ 支持（行首 `@` 用 `--prompt-text`） | ✅ 支持（输入 `@` 弹候选） | **消息任意非代码块位置**，仅限工作区内真实存在的路径 | `PathScopeItem`（`item.file` / `item.directory` + `workspaceUrisToRelativePaths`）｜**证据**：`USER_INPUT` 挂载文件/目录作用域并生成 `[File]`/`[Directory]` | 三端全量原生支持；服务端回显的 `@[relPath]` / `@[absPath]` 在手机气泡自动还原为清爽 `@relPath` |
+| **7. 桌面本地 UI 拦截型命令**（`/feedback`、`/btw`、`/help`） | 🖥️ 仅桌面手打支持 | ❌ 不支持（报错 `UNSUPPORTED_SLASH_COMMAND`，退出码 `2`） | ❌ 不支持（输入框显示「仅桌面端」琥珀色芯片；发送返回 `unsupported_slash_command`） | 行首前缀出现时前置拦截（句中提及正常发送） | **无服务端载荷**｜**原因**：逆向 `ui_main.js` 证实三者均在 Electron 前端本地拦截打开弹窗或侧栏问答面板（`intent.type=4`），`LanguageServerService/GetSlashCommands` 无对应定义 | **替代方案**：旁路提问直接点击「+ 新建」开启新会话；用法咨询可使用 `$antigravity-guide`；产品反馈请在桌面窗口提交 |
+| **8. `agy` 终端 TUI 专属命令**（`/usage`、`/mcp`、`/skills`） | ❌ 桌面 GUI 不支持 | ❌ 不支持作为会话指令（报错 `UNSUPPORTED_SLASH_COMMAND`，退出码 `2`） | ❌ 不支持作为会话指令（输入框显示「仅桌面端」琥珀色芯片；发送报错拦截并回滚草稿） | 行首前缀出现时前置拦截（句中提及正常发送） | **无服务端载荷**｜**原因**：Language Server v2.38 `GetSlashCommands` 无此三项（仅 `@mcp`、`@plugins`、`@rules` 作为 `@` 提及存在） | **替代方案**：**查配额**直接在手机 App「首页」四池绿色额度条查看；**查已安装 Skill** 在输入框输入 **`$`** 候选栏实时浏览；**管插件**发送 `/plugin` |
 
 ---
 
@@ -180,3 +220,5 @@ App 所有本地设置均持久化在 Jetpack `DataStore`（`clawbridge_settings
    - 国产系统（小米 HyperOS、vivo、OPPO、荣耀等）默认会在锁屏 3~5 分钟后冻结后台网络连接。请进入 App **「设置 → 后台保活配置」**，将 ClawBridge 的电池管理改为 **「无限制」**、开启 **「允许自启动」**，并在多任务界面下拉给 ClawBridge **「加锁」**。另外即使手机锁屏彻底断网，VPS 中继也会按顺序暂存最多 200 条通知，重连瞬间自动补齐。
 4. **输入 `/`、`$`、`@` 时候选列表没有显示电脑最新刚装的 Skill？**
    - 手机端对符号清单做了离线缓存（确保断网也能弹出基础候选）。在会话详情页点击右上角 **「刷新」** 按钮重新打开会话，即可从电脑桌面桥实时拉取最新的命令、Skill 与项目文件清单。
+5. **会话显示「等回答」时，为什么不能直接在底部普通聊天输入框打字回复，而要在 `PendingQuestionCard` 上点「提交回答」？**
+   - 当 Antigravity 调用 `ask_question` 时，底层会话处于工具调用中途挂起态（`CORTEX_STEP_STATUS_WAITING`），必须通过 `PendingQuestionCard` 触发官方 `HandleCascadeUserInteraction` 接口回填选项序号或 `writeInResponse` 自由文本才能解除挂起；直接在普通聊天框发消息只会排队下一轮对话，无法完成当前挂起的问题卡片。

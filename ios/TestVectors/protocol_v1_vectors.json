@@ -2,7 +2,7 @@
   "schemaVersion": "1.3.0",
   "protocolVersion": 1,
   "alignmentSpecVersion": "v1.1",
-  "totalVectorCount": 163,
+  "totalVectorCount": 171,
   "constants": {
     "version": 1,
     "maxFrameBytes": 16777216,
@@ -43,6 +43,8 @@
     "session.close",
     "symbol.manifest.get",
     "symbol.manifest.data",
+    "session.question.answer",
+    "session.question.ack",
     "model.list.get",
     "model.list",
     "session.model.set",
@@ -2013,6 +2015,258 @@
           ]
         }
       }
+    },
+    {
+      "id": "pos_r4_81_session_stream_waiting_input_pending_question",
+      "specRef": "3.2#19+v2.4.0-ask_question",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.stream",
+        "reqId": "550e8400-e29b-41d4-a716-446655440215",
+        "ts": 1796375916000,
+        "payload": {
+          "ok": true,
+          "mode": "snapshot",
+          "session": {
+            "id": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+            "source": "antigravity",
+            "title": "移动端远程回答 ask_question 验证",
+            "project": "mobile-workspace",
+            "workspacePath": "C:/Users/DevUser/Desktop/mobile-workspace",
+            "preview": "Which build profile should we use?",
+            "status": "waiting_input",
+            "stepCount": 3,
+            "subagentCount": 0,
+            "runningSubagentCount": 0,
+            "updatedAt": 1796375916000,
+            "currentModelId": "gemini-3.1-pro",
+            "currentModelLabel": "Gemini 3.1 Pro",
+            "cdpAvailable": false
+          },
+          "availableModels": [],
+          "messages": [
+            {
+              "id": "msg-ask-q-1",
+              "role": "agent",
+              "text": "请选择本次构建方案：",
+              "thinkingSummary": "",
+              "toolSteps": [
+                "ask_question"
+              ],
+              "status": "done",
+              "ts": 1796375915500
+            }
+          ],
+          "subagents": [],
+          "artifacts": [],
+          "pendingQuestion": {
+            "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2",
+            "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+            "source": "antigravity",
+            "trajectoryId": "6126f2d5-638e-4d9e-a12a-7446ef67a875",
+            "stepIndex": 2,
+            "toolCallId": "call_15857402629540449815",
+            "allowFreeText": true,
+            "ts": 1796375915800,
+            "questions": [
+              {
+                "index": 0,
+                "question": "Which build profile should we use?",
+                "isMultiSelect": false,
+                "allowFreeText": true,
+                "recommendedOption": 1,
+                "options": [
+                  {
+                    "index": 1,
+                    "id": "1",
+                    "label": "Release optimized",
+                    "description": "",
+                    "rawValue": "(Recommended) Release optimized",
+                    "isRecommended": true
+                  },
+                  {
+                    "index": 2,
+                    "id": "2",
+                    "label": "Debug symbols",
+                    "description": "",
+                    "rawValue": "Debug symbols",
+                    "isRecommended": false
+                  },
+                  {
+                    "index": 3,
+                    "id": "3",
+                    "label": "Minimal size",
+                    "description": "",
+                    "rawValue": "Minimal size",
+                    "isRecommended": false
+                  }
+                ]
+              }
+            ]
+          },
+          "ts": 1796375916000
+        }
+      }
+    },
+    {
+      "id": "pos_r4_82_event_notify_question_pending",
+      "specRef": "3.3#34+v2.4.0-ask_question",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "event.notify",
+        "reqId": "550e8400-e29b-41d4-a716-446655440216",
+        "ts": 1796375916100,
+        "payload": {
+          "notifyId": "notif-q-pending-001",
+          "seq": 8,
+          "category": "question.pending",
+          "title": "💬 等待您的回答 · mobile-workspace",
+          "body": "移动端远程回答 ask_question 验证：Which build profile should we use?",
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "project": "mobile-workspace",
+          "riskLevel": null,
+          "approvalId": null,
+          "commandPreview": null,
+          "ts": 1796375916100
+        }
+      }
+    },
+    {
+      "id": "pos_r4_83_session_question_answer_option_mode",
+      "specRef": "3.2#28e+v2.4.0-ask_question",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "forbiddenPayloadKeys": [
+        "text",
+        "freeText",
+        "writeInResponse",
+        "answers"
+      ],
+      "envelope": {
+        "v": 1,
+        "type": "session.question.answer",
+        "reqId": "550e8400-e29b-41d4-a716-446655440217",
+        "ts": 1796375917000,
+        "payload": {
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2",
+          "questionIndex": 0,
+          "optionIndex": 1,
+          "optionIndices": [
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "pos_r4_84_session_question_answer_free_text_mode",
+      "specRef": "3.2#28e+v2.4.0-ask_question",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "forbiddenPayloadKeys": [
+        "optionIndex",
+        "optionIndices",
+        "selectedOptionIds",
+        "freeText",
+        "writeInResponse",
+        "answers"
+      ],
+      "envelope": {
+        "v": 1,
+        "type": "session.question.answer",
+        "reqId": "550e8400-e29b-41d4-a716-446655440218",
+        "ts": 1796375918000,
+        "payload": {
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2",
+          "questionIndex": 0,
+          "text": "Custom profile: RelWithDebInfo + LTO"
+        }
+      }
+    },
+    {
+      "id": "pos_r4_85_session_question_answer_multi_question_answers",
+      "specRef": "3.2#28e+v2.4.0-ask_question",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "forbiddenPayloadKeys": [
+        "questionIndex",
+        "optionIndex",
+        "optionIndices",
+        "text"
+      ],
+      "envelope": {
+        "v": 1,
+        "type": "session.question.answer",
+        "reqId": "550e8400-e29b-41d4-a716-446655440219",
+        "ts": 1796375919000,
+        "payload": {
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_6",
+          "answers": [
+            {
+              "questionIndex": 0,
+              "optionIndices": [
+                1,
+                3
+              ]
+            },
+            {
+              "questionIndex": 1,
+              "text": "v2.4.0-hotfix"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pos_r4_86_session_question_ack_ok",
+      "specRef": "3.2#28f+v2.4.0-ask_question",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.question.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440217",
+        "ts": 1796375917200,
+        "payload": {
+          "ok": true,
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2"
+        }
+      }
+    },
+    {
+      "id": "pos_r4_87_session_question_ack_already_answered",
+      "specRef": "3.2#28f+v2.4.0-ask_question",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.question.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440220",
+        "ts": 1796375917300,
+        "payload": {
+          "ok": false,
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2",
+          "code": "already_answered",
+          "error": "该问题已被其他设备回答"
+        }
+      }
     }
   ],
   "negativeVectors": [
@@ -2378,6 +2632,27 @@
         }
       },
       "rawJson": "{\"v\":1,\"type\":\"upload.ack\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440304\",\"ts\":1796375904000,\"payload\":{\"ok\":false,\"uploadId\":\"up-huge-70mb\",\"error\":\"上传文件超过 64 MB 大小上限\"}}"
+    },
+    {
+      "id": "neg_r4_25_session_question_ack_already_answered",
+      "kind": "domain_rejection",
+      "expectEnvelopeRejected": false,
+      "expectedDomainCode": "already_answered",
+      "envelope": {
+        "v": 1,
+        "type": "session.question.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440305",
+        "ts": 1796375920000,
+        "payload": {
+          "ok": false,
+          "sessionId": "001dee2b-1aed-46fd-9930-7ee5080140d6",
+          "source": "antigravity",
+          "questionId": "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2",
+          "code": "already_answered",
+          "error": "该问题已被其他设备回答"
+        }
+      },
+      "rawJson": "{\"v\":1,\"type\":\"session.question.ack\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440305\",\"ts\":1796375920000,\"payload\":{\"ok\":false,\"sessionId\":\"001dee2b-1aed-46fd-9930-7ee5080140d6\",\"source\":\"antigravity\",\"questionId\":\"traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2\",\"code\":\"already_answered\",\"error\":\"该问题已被其他设备回答\"}}"
     }
   ],
   "relayUrlVectors": [

@@ -97,7 +97,7 @@ class NotificationCenter(
     }
 
     private fun isBusyStatus(status: String): Boolean =
-        status == "running" || status == "waiting_approval"
+        status == "running" || status == "waiting_approval" || status == "waiting_input"
 
     private fun observeSessionListTransitions(list: List<SessionSummaryUi>) {
         if (list.isEmpty()) return
@@ -127,12 +127,17 @@ class NotificationCenter(
         val key = "${s.source}:${s.id}"
         val lastMsg = detail.messages.lastOrNull()
         val effectivelyRunning = isBusyStatus(s.status) ||
+            detail.pendingQuestion != null ||
             lastMsg?.status == "streaming" ||
             (lastMsg?.role == "user" && lastMsg.id.startsWith("local-"))
 
         val prev = observedSessionStatus[key]
         if (effectivelyRunning) {
-            observedSessionStatus[key] = "running"
+            observedSessionStatus[key] = when {
+                s.status == "waiting_input" || detail.pendingQuestion != null -> "waiting_input"
+                s.status == "waiting_approval" -> "waiting_approval"
+                else -> "running"
+            }
             recentTaskDoneBySession.remove(key)
             pendingLocalDoneJobs.remove(key)?.cancel()
         } else if (prev != null && isBusyStatus(prev) && s.status == "done") {
@@ -306,6 +311,17 @@ class NotificationCenter(
                 builder.addAction(0, "进App输PIN批准", highApprovePi)
                 builder.addAction(0, "进App拒绝", highRejectPi)
             }
+        } else if (category == "question.pending") {
+            val answerOpenPi = buildOpenAppIntent(
+                ctx = appContext,
+                reqCode = androidNotifId + 1,
+                sessionId = sessionId,
+                source = source,
+                approvalId = null,
+                riskLevel = null,
+                requestedAction = null
+            )
+            builder.addAction(0, "进App回答", answerOpenPi)
         }
 
         runCatching {
@@ -315,6 +331,7 @@ class NotificationCenter(
 
     private fun defaultTitleFor(category: String): String = when (category) {
         "approval.pending" -> "⏳ 待确认操作"
+        "question.pending" -> "💬 等待您的回答"
         "task.done" -> "✅ 任务已完成"
         "task.error" -> "❌ 任务执行报错"
         else -> "ClawBridge 提醒"

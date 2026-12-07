@@ -17,13 +17,14 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-EXPECTED_53_WIRE_TYPES: Set[str] = {
+EXPECTED_55_WIRE_TYPES: Set[str] = {
     "hello", "hello.ack", "hello.error",
     "auth", "auth.ack", "auth.error",
     "pair.request", "pair.result", "pair.unpair", "pair.unpaired",
     "presence", "desktop_offline", "client.mode", "ping", "pong",
     "session.list.get", "session.list", "session.open", "session.stream", "session.close",
     "symbol.manifest.get", "symbol.manifest.data",
+    "session.question.answer", "session.question.ack",
     "model.list.get", "model.list", "session.model.set", "session.model.ack",
     "chat.send", "quick.command", "chat.ack",
     "project.create", "project.create.ack",
@@ -38,7 +39,7 @@ EXPECTED_53_WIRE_TYPES: Set[str] = {
     "ack", "protocol.error",
 }
 
-# Exact Android v2.3.5 outbound payload whitelist per Swift struct name
+# Exact Android/Bridge outbound payload whitelist per Swift struct name
 OUTBOUND_STRUCT_ALLOWED_KEYS: Dict[str, Set[str]] = {
     "HelloPayload": {"role", "deviceId", "deviceToken", "deviceName", "appVersion"},
     "AuthPayload": {"deviceId", "lanToken", "deviceName", "mode"},
@@ -46,6 +47,11 @@ OUTBOUND_STRUCT_ALLOWED_KEYS: Dict[str, Set[str]] = {
     "ClientModePayload": {"mode"},
     "SessionOpenPayload": {"sessionId", "source"},
     "SymbolManifestGetPayload": {"sessionId", "source", "workspacePath"},
+    "SessionQuestionAnswerPayload": {
+        "sessionId", "source", "questionId",
+        "questionIndex", "optionIndex", "optionIndices",
+        "selectedOptionIds", "text", "answers",
+    },
     "ModelListGetPayload": {"force"},
     "SessionModelSetPayload": {"sessionId", "source", "modelId", "modelLabel"},
     "ChatSendPayload": {"sessionId", "source", "text", "modelId"},
@@ -675,7 +681,7 @@ def audit_ios_repository(repo_root: Path, target_module: str = "all") -> Dict[st
                 "message": "ClawBridgeProtocol directory does not exist yet",
             })
         else:
-            # 1. Check 53 ProtocolMessageType cases (51 v2.3.2 baseline + symbol.manifest.get / symbol.manifest.data)
+            # 1. Check 55 ProtocolMessageType cases (51 baseline + symbol.manifest.* + session.question.*)
             pmt = all_enums.get("ProtocolMessageType")
             if not pmt:
                 errors.append({
@@ -687,8 +693,8 @@ def audit_ios_repository(repo_root: Path, target_module: str = "all") -> Dict[st
             else:
                 found_types = set(pmt["string_cases"].values())
                 stats["wire_types_found"] = len(found_types)
-                missing_types = sorted(EXPECTED_53_WIRE_TYPES - found_types)
-                extra_types = sorted(found_types - EXPECTED_53_WIRE_TYPES)
+                missing_types = sorted(EXPECTED_55_WIRE_TYPES - found_types)
+                extra_types = sorted(found_types - EXPECTED_55_WIRE_TYPES)
                 if missing_types:
                     errors.append({
                         "code": "MISSING_WIRE_TYPES",
@@ -859,6 +865,42 @@ def audit_ios_repository(repo_root: Path, target_module: str = "all") -> Dict[st
                     "file": "ios/Sources/ClawBridgeProtocol",
                     "line": 0,
                     "message": "Missing `SymbolManifestDataPayload` for `symbol.manifest.data`",
+                })
+
+            # 3i. `SessionQuestionAckPayload` & `PendingQuestionPayload` MUST exist and decode safely
+            sq_ack_st = all_structs.get("SessionQuestionAckPayload")
+            if sq_ack_st:
+                if not sq_ack_st["has_custom_decode"]:
+                    non_opt_sq = [p["name"] for p in sq_ack_st["props"] if not p["optional"]]
+                    if non_opt_sq:
+                        errors.append({
+                            "code": "SESSION_QUESTION_ACK_SPARSE_PAYLOAD_CRASH",
+                            "file": sq_ack_st["file"],
+                            "line": sq_ack_st["line"],
+                            "message": f"SessionQuestionAckPayload uses synthesized Decodable with non-optional fields {non_opt_sq} — crashes on sparse error frames!",
+                        })
+            else:
+                errors.append({
+                    "code": "MISSING_INBOUND_STRUCT",
+                    "file": "ios/Sources/ClawBridgeProtocol",
+                    "line": 0,
+                    "message": "Missing `SessionQuestionAckPayload` for `session.question.ack`",
+                })
+
+            pq_st = all_structs.get("PendingQuestionPayload")
+            if not pq_st:
+                errors.append({
+                    "code": "MISSING_INBOUND_STRUCT",
+                    "file": "ios/Sources/ClawBridgeProtocol",
+                    "line": 0,
+                    "message": "Missing `PendingQuestionPayload` for `session.stream` pendingQuestion",
+                })
+            elif ss_st and "pendingQuestion" not in ss_st["raw_body"]:
+                errors.append({
+                    "code": "SESSION_STREAM_MISSING_PENDING_QUESTION",
+                    "file": ss_st["file"],
+                    "line": ss_st["line"],
+                    "message": "SessionStreamPayload does not map or decode optional `pendingQuestion`",
                 })
 
     # ─── Module D (`ClawBridgeSecurity`) Security Redline Checks ─────────────

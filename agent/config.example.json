@@ -9,5 +9,6 @@
   "workspaceRootDir": "C:\\Users\\<your-user>\\Desktop\\AntigravityProjects",
   "antigravityExePath": "C:\\Users\\<your-user>\\AppData\\Local\\Programs\\antigravity\\Antigravity.exe",
   "launchTimeoutMs": 45000,
-  "maxTaskRuntimeMs": 7200000
+  "maxTaskRuntimeMs": 7200000,
+  "autoAnswerRecommendedMinutes": 0
 }

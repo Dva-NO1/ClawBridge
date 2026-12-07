@@ -59,6 +59,8 @@ export class NotificationEngine extends EventEmitter {
     this.codexTurnTimers = new Map();
     // approvalId -> { approvalId, sessionId, source, title, project, commandPreview, riskLevel, acceptXpath, rejectXpath, createdAt, resolved }
     this.pendingApprovals = new Map();
+    // questionId (or sessionId fallback) -> dedup set for `question.pending` notifications
+    this.notifiedQuestionIds = new Set();
     this.lastCdpApprovalSig = '';
     this.cdpPollTimer = null;
     this.seqCounter = 1;
@@ -224,7 +226,7 @@ export class NotificationEngine extends EventEmitter {
    * When phone is offline -> buffered FIFO (up to 200) on Relay and flushed in order on reconnect!
    */
   pushNotify({
-    category, // 'approval.pending' | 'task.done' | 'task.error' | 'assistant.persona'
+    category, // 'approval.pending' | 'question.pending' | 'task.done' | 'task.error' | 'assistant.persona'
     title,
     body,
     sessionId = '',
@@ -558,26 +560,58 @@ export class NotificationEngine extends EventEmitter {
 
   // ─── Internal Transition Watchers ──────────────────────────────────────────
 
+  _emitQuestionPendingOnce(s) {
+    const pendingQ = this.sessionService?.pendingQuestions?.get?.(s.id) || null;
+    const dedupKey = pendingQ?.questionId || s.id;
+    if (!dedupKey || this.notifiedQuestionIds.has(dedupKey)) return;
+    this.notifiedQuestionIds.add(dedupKey);
+    if (this.notifiedQuestionIds.size > 500) {
+      const oldest = this.notifiedQuestionIds.values().next().value;
+      if (oldest) this.notifiedQuestionIds.delete(oldest);
+    }
+
+    const firstQuestionText =
+      String(pendingQ?.questions?.[0]?.question || '').trim() ||
+      String(s.preview || '').replace(/^💬\s*/, '').trim() ||
+      '请打开会话查看待回答问题';
+
+    this.pushNotify({
+      category: 'question.pending',
+      title: '💬 等待您的回答 · ' + s.project,
+      body: s.title + '：' + firstQuestionText,
+      sessionId: s.id,
+      source: s.source,
+      project: s.project,
+    });
+  }
+
   _processSessionList(sessions, seedOnly = false) {
     for (const s of sessions) {
       const key = `${s.source}:${s.id}`;
       const prev = this.sessionStates.get(key);
 
       if (!prev || seedOnly) {
+        if (seedOnly && s.status === 'waiting_input') {
+          const seedQ = this.sessionService?.pendingQuestions?.get?.(s.id) || null;
+          this.notifiedQuestionIds.add(seedQ?.questionId || s.id);
+        }
         this.sessionStates.set(key, {
           status: s.status,
           title: s.title,
           project: s.project,
           doneDebounceTimer: null,
         });
+        if (!seedOnly && s.status === 'waiting_input') {
+          this._emitQuestionPendingOnce(s);
+        }
         continue;
       }
 
       const oldStatus = prev.status;
       const newStatus = s.status;
 
-      // Cancel pending done timer & reset dedup cooldown if session resumed running
-      if (newStatus === 'running') {
+      // Cancel pending done timer & reset dedup cooldown if session resumed running or is waiting on user input
+      if (newStatus === 'running' || newStatus === 'waiting_input') {
         this.recentTaskDoneAt.delete(key);
         if (prev.doneDebounceTimer) {
           clearTimeout(prev.doneDebounceTimer);
@@ -585,13 +619,24 @@ export class NotificationEngine extends EventEmitter {
         }
       }
 
+      if (newStatus === 'waiting_input') {
+        // Deduped by `pendingQuestion?.questionId || sessionId`, so new questions also notify cleanly
+        this._emitQuestionPendingOnce(s);
+      } else if (oldStatus === 'waiting_input') {
+        // Clear sessionId-only fallback key once no longer waiting_input (specific questionIds stay deduped)
+        this.notifiedQuestionIds.delete(s.id);
+      }
+
       if (oldStatus !== newStatus) {
         prev.status = newStatus;
         prev.title = s.title;
         prev.project = s.project;
 
-        // 1. Transition running/waiting_approval -> done (debounced 2.2s so step gaps don't false-fire)
-        if ((oldStatus === 'running' || oldStatus === 'waiting_approval') && newStatus === 'done') {
+        // 1. Transition running/waiting_approval/waiting_input -> done (debounced 2.2s so step gaps don't false-fire)
+        if (
+          (oldStatus === 'running' || oldStatus === 'waiting_approval' || oldStatus === 'waiting_input') &&
+          newStatus === 'done'
+        ) {
           if (prev.doneDebounceTimer) clearTimeout(prev.doneDebounceTimer);
           prev.doneDebounceTimer = setTimeout(() => {
             prev.doneDebounceTimer = null;

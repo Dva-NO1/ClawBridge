@@ -4,6 +4,47 @@ All notable changes and bug fixes to **ClawBridge** are documented in this file.
 
 ---
 
+## [v2.3.7] - 2026-12-07
+
+### Added & Fixed (新增特性与核心修复)
+- **远程原生斜杠命令（`/swarm`、`/goal` 等）、`$skill` 技能与 `@file` 作用域结构化协议全栈打通（Agent 版 + 桌面桥 + Android）**：
+  - **修复远程纯文本发送 `/swarm`、`/goal` 无法激活平台级原生机制的问题**：逆向实证 `ConversationService/CreateConversation` 的 `prompt` 字段（`jetski.product.v1.Content`）不支持携带 `ContextScopeItem`（`slashCommand`、`file`、`directory`、`recipe`）。现全面升级为「无 `prompt` 创建会话 / `StartCascade`（`workspaceUris: [wsUri]`）+ 动态查询 `LanguageServerService/GetSlashCommands`（自动通过 `GetCascadeModelConfigData` 解析 `MODEL_PLACEHOLDER_*`）与 `GetAllWorkflows` + 调用 `SendUserCascadeMessage` 注入结构化 `TextOrScopeItem[]`（`MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION`）」标准双步协议：
+    - **`/swarm` 原生蜂群激活**：注入 `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SKILL`, `native_swarm`），远端真实生成 `<brain>/<cid>/.system_generated/swarm/{swarm.json,members.json,board.jsonl}` 与各子成员独立 `transcript.jsonl`。
+    - **`/goal` 服务端强校验续跑激活**：注入 `SlashCommandScopeItem`（`SLASH_COMMAND_TYPE_SYSTEM`, `icon: "timer"`），激活 Antigravity Go 服务端 `goal_stop` 钩子自动拦截未输出 `<!-- GOAL_COMPLETE -->` 的回合、注入 `Stop hook blocked termination` 系统消息强制续跑直至目标达成。
+    - **全量支持其他 8 个服务端系统命令、`$skillName`、旧版 `/workflow` 与 `@相对路径`**：支持 `/plan`、`/grill-me`、`/boost`、`/teamwork`、`/learn`、`/compact`（服务端 `CORTEX_STEP_TYPE_CHECKPOINT` 上下文压缩）、`/schedule`、`/browser`；自动将行首 `$skill名` 映射为 `SLASH_COMMAND_TYPE_SKILL`；支持 `.agents/workflows/*.md`（`RecipeScopeItem`）及非反引号内真实存在的工作区 `@相对路径`（`PathScopeItem` `item.file` / `item.directory`）。
+  - **严格行首前缀触发规则（Index-0 Leading-Prefix Rule）与桌面专属命令显式拦截**：
+    - 仅消息开头的空白分隔前缀中的 `/` 命令与 `$已知Skill` 会转换为结构化命令项（按首次出现顺序去重）；一旦进入普通正文、标题、引用或代码段，句中出现的 `/swarm`、`/goal` 一律保持普通 `{ text }` 字面量，**零误触发**。
+    - 对无服务端定义的桌面 UI 拦截命令（`/feedback`、`/btw`、`/help`）与 `agy` 终端 TUI 专属命令（`/usage`、`/mcp`、`/skills`）实施前置拦截报错（Agent CLI 返回 `UNSUPPORTED_SLASH_COMMAND` 退出码 `2`；桌面桥 `chat.ack` 返回 `code: "unsupported_slash_command"`），绝不静默伪造为普通文本。
+  - **Agent 版（`agent/` / `clawbridge-agent`）新增 `task message` 会话续发指令、`/swarm` + `/goal` 防早退护栏与状态可观测字段**：
+    - 新增 `clawbridge-agent task message --id <task_id> --prompt <text-or-@file> [--prompt-file <file>] [--prompt-text <text>] [--model <model>]`（`command: "task.message"`），支持向已有运行中或已结束任务的原会话投递结构化追问（自动重激活终态任务并合并 `filesChanged` 快照差分；若目标处于 `waiting_input` 则返回 `TASK_WAITING_INPUT` 退出码 `8` 引导先执行 `task answer`）。
+    - `task send`、`task message`、`task status` 与 `task output` 统一暴露 `activatedCommands`（`string[]`）、`swarmState`（蜂群成员数、活跃 Worker 数、看板消息序号与 `[done]` 状态）及 `goalState`（`STATE_ACTIVE` / `STATE_COMPLETED` / `STATE_CANCELLED`、完成标记与续跑次数）。
+    - 内置 SQLite 递归子代查询、`/swarm` Turn-1 `swarm_wait` 空闲防早退护栏（排除常驻 `monitor*` / `narrator*` 守护成员）与 `/goal` 未闭合完成标记防早退护栏（含 20 轮全树静默安全逃生阀），配套 `selftest-mock.mjs` Suite `(h)` 全量通过。
+  - **桌面桥（`bridge/`）与 Android 手机端（`android/`）结构化芯片与指令徽章体验升级**：
+    - 桌面桥 `session.stream` 用户消息新增 `commands: string[]` 回显字段，自动将服务端回显的 `@[relPath]` / `@[absPath]` 归一化为清爽 `@relPath`，并在包含结构化作用域项时禁止降级为纯文本通道；新增 `bridge/src/selftest-slash-commands.mjs` 5 组专项自测全部通过。
+    - Android 输入框上方新增 **`ComposerStructuredTokensRow`** 结构化胶囊芯片栏（区分 `/swarm`、`/goal`、普通 `/命令`、`$skill`、`@file` 及 `/usage` 等琥珀色 **「仅桌面端」** 警示芯片，支持点击 `×` 一键移除）；已发送用户气泡顶部新增 **`UserMessageBubble`** 高对比度命令/技能徽章行（支持 `SessionDetailCache` 双层缓存秒开与 `$skill <-> /skill` 乐观气泡无感去重，86 项单元测试全绿）；iOS 客户端（搭配 `v2.3.7` 桌面桥）亦通过 `/` `$` `@` 候选补全与 `chat.send` 原生触发同款结构化指令并在 `unsupported_slash_command` 时自动回滚草稿。
+  - **全端使用文档与远程指令支持矩阵同步完善**：更新 `README.md`、`agent/README.md`、`agent/docs/AGENT_EDITION_GUIDE.md`、`android/README.md`、`ios/README.md`、`bridge/README.md` 与 `docs/AGENT_DEPLOY.md`，补齐从零上手命令、UI 操作步骤、8 类远程指令支持矩阵与退出码排障速查。
+
+---
+
+## [v2.3.6] - 2026-12-07
+
+### Added & Improved (新增特性与体验升级)
+- **Antigravity `ask_question`（`waiting_input`）全栈无头检测与交互回答（Agent 版 + 桌面桥 + Android + 跨平台协议向量）**：
+  - **底层 ConnectRPC 无头读写引擎（零桌面 UI / 键鼠模拟）**：针对 Antigravity 在 `ask_question` 挂起期间顶层 `CascadeRunStatus` / `RunState` / SQLite `not_fully_idle` 仍保持 `RUNNING` 的机制，直接接入本地 Hub `LanguageServerService/GetAllCascadeTrajectories`（带 `GetCascadeTrajectory` 回退与双 CSRF 校验头）精准捕获 `CORTEX_STEP_STATUS_WAITING` 工具执行步，并通过 `LanguageServerService/HandleCascadeUserInteraction` 无头回填单选/多选 `selectedOptionIds` 或自定义自由文本 `writeInResponse`。
+  - **Agent 版（`agent/` / `clawbridge-agent`）一等 `waiting_input` 状态、`task answer` 与超时自动回答策略**：
+    - `task status` 与 `task output` 双接口同步暴露 `status: "waiting_input"` 与完整 `pendingQuestion` Schema（`questionId`、`stepIndex`、`allowFreeText`、`questions[]`、`isMultiSelect`、`recommendedOption` 及 `1..N` 编号 `options[]` 的 `title`/`description`/`isRecommended`），`projects delete` 对 `waiting_input` 项目实施 `PROJECT_BUSY`（退出码 `7`）保护。
+    - 新增 `clawbridge-agent task answer --id <task_id> [--option <N> | --text <freeText>] [--question <idx>] [--question-id <qid>]`（支持逗号分隔多选 `--option 1,3` 与多题 `--input-json` `answers[]`），提供确定性错误退出码：`2`（`INVALID_ARGS`）、`7`（`TASK_NOT_FOUND`）、`8`（`TASK_ALREADY_FINISHED` / `TASK_NOT_WAITING_INPUT`）。
+    - 新增默认关闭（`0`）的三级超时自动回答策略（`config.json` `autoAnswerRecommendedMinutes`、环境变量 `CLAWBRIDGE_AGENT_AUTO_ANSWER_MINUTES`、`task send --auto-answer-minutes <min>`），内置无推荐项绝不盲猜的 `AUTO_ANSWER_SKIPPED_NO_RECOMMENDED_OPTION` 安全护栏，并在 `task output` 中完整记录 `autoAnswered`、`autoAnsweredCount` 与 `answerHistory[]` 审计轨迹。
+  - **桌面桥（`bridge/`）实时问题快照、`question.pending` 推送与多手机幂等锁**：
+    - `session.stream`（`mode: "snapshot"`）新增 `pendingQuestion` 字段并将会话状态标为 `"waiting_input"`；首次发现待回答问题自动推送 `event.notify`（`category: "question.pending"`，标题 `💬 等待您的回答 · <项目>`），且保留回答后 `waiting_input -> done` 的完成推送。
+    - 新增 `session.question.answer` → `session.question.ack` 协议处理与多手机同步防抢答锁（重复回答返回 `ok: false, code: "already_answered"`），配套 `bridge/src/selftest-question.mjs` 7 项自动化自测全部通过。
+  - **Android 手机端（`android/`）锁屏直达通知、「等回答」徽章与交互式 `PendingQuestionCard`**：
+    - 新增 `question.pending` 系统通知与 **「进App回答」** 直达会话动作；首页待办计数、软件卡片等待计数、`SessionStatusFilter.WAITING`（「待确认」筛选）与会话行/详情顶栏全面支持 **「等回答」** 状态展示，且 `SessionDetailCache` 支持 `pendingQuestion` 双层持久化 `0ms` 秒开。
+    - 对话详情流新增自动滚入视野的 **`PendingQuestionCard`** 与顶部 **`PendingQuestionJumpStrip`** 跳转条，支持单题/多题、`1..N` 编号单选/多选、**「推荐」** 高亮角标与 **「其他 / 输入自由文本回答...」** 自定义文本提交（含 4 项 `PendingQuestionCardTest` Robolectric Compose 与协议往返测试）。
+  - **跨端 Protocol v1 黄金测试向量升级至 55 种消息类型（171 条黄金测试向量）**：同步扩展 `ios/` 协议枚举、载荷模型、分发器与 `ProtoAudit` 跨端契约审计，保持三端协议 100% 严格对齐。
+
+---
+
 ## [v2.3.4] - 2026-12-05
 
 ### Added & Improved (新增特性与体验升级)

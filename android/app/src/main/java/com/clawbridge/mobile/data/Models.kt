@@ -71,7 +71,7 @@ data class SessionSummaryUi(
     val project: String,
     val workspacePath: String,
     val preview: String,
-    val status: String, // "running" | "waiting_approval" | "done" | "error"
+    val status: String, // "running" | "waiting_approval" | "waiting_input" | "done" | "error"
     val stepCount: Int,
     val subagentCount: Int,
     val runningSubagentCount: Int,
@@ -88,6 +88,7 @@ data class ChatMessageUi(
     val toolSteps: List<String>,
     val status: String, // "streaming" | "done" | "error"
     val ts: Long,
+    val commands: List<String> = emptyList(),
 )
 
 data class SubagentUi(
@@ -112,6 +113,41 @@ data class ArtifactItemUi(
     val filePath: String = "",
 )
 
+data class QuestionOptionUi(
+    val index: Int,
+    val id: String = "",
+    val label: String,
+    val description: String = "",
+    val rawValue: String = label,
+    val isRecommended: Boolean = false,
+)
+
+data class QuestionItemUi(
+    val index: Int = 0,
+    val question: String,
+    val options: List<QuestionOptionUi> = emptyList(),
+    val isMultiSelect: Boolean = false,
+    val allowFreeText: Boolean = true,
+    val recommendedOption: Int? = null,
+)
+
+data class PendingQuestionUi(
+    val questionId: String,
+    val sessionId: String,
+    val source: String = "antigravity",
+    val stepIndex: Int = 0,
+    val allowFreeText: Boolean = true,
+    val questions: List<QuestionItemUi> = emptyList(),
+    val ts: Long = 0L,
+)
+
+data class QuestionAnswerItemUi(
+    val questionIndex: Int,
+    val optionIndices: List<Int> = emptyList(),
+    val freeText: String = "",
+    val skipped: Boolean = false,
+)
+
 data class SessionDetailState(
     val session: SessionSummaryUi,
     val cdpAvailable: Boolean = false,
@@ -119,6 +155,7 @@ data class SessionDetailState(
     val messages: List<ChatMessageUi> = emptyList(),
     val subagents: List<SubagentUi> = emptyList(),
     val artifacts: List<ArtifactItemUi> = emptyList(),
+    val pendingQuestion: PendingQuestionUi? = null,
     val loading: Boolean = false,
     val syncing: Boolean = false,
     val fromCache: Boolean = false,

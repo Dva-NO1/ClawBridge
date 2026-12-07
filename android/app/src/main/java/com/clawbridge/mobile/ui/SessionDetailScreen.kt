@@ -19,12 +19,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,8 +52,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.LiveHelp
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
@@ -60,6 +67,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
@@ -69,6 +77,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material.icons.rounded.Summarize
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -120,11 +129,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
@@ -146,6 +160,10 @@ import com.clawbridge.mobile.data.ChatMessageUi
 import com.clawbridge.mobile.data.DownloadStatusState
 import com.clawbridge.mobile.data.ModelOptionUi
 import com.clawbridge.mobile.data.PendingApprovalUi
+import com.clawbridge.mobile.data.PendingQuestionUi
+import com.clawbridge.mobile.data.QuestionAnswerItemUi
+import com.clawbridge.mobile.data.QuestionItemUi
+import com.clawbridge.mobile.data.QuestionOptionUi
 import com.clawbridge.mobile.data.SessionDetailState
 import com.clawbridge.mobile.data.SessionMetricsState
 import com.clawbridge.mobile.data.SettingsStore
@@ -189,6 +207,7 @@ fun SessionDetailScreen(
     onUploadAttachment: (StagedAttachmentUi, Boolean, String) -> Unit,
     onClearUploadBanner: () -> Unit,
     onRespondApproval: (PendingApprovalUi, String, Boolean) -> Unit,
+    onAnswerQuestion: (String, Int, List<Int>, String, List<QuestionAnswerItemUi>) -> Unit = { _, _, _, _, _ -> },
     onClearActionFeedback: () -> Unit,
     onPreviewArtifact: (ArtifactItemUi) -> Unit,
     onDismissPreview: () -> Unit,
@@ -259,11 +278,14 @@ fun SessionDetailScreen(
 
     // ─── Last-Seen Reading Position Restoration & Persistence ────────────────
     var initialScrollRestored by remember(detail.session.id) { mutableStateOf(false) }
+    var lastAutoScrolledQuestionId by remember(detail.session.id) { mutableStateOf<String?>(null) }
     val currentMessages by rememberUpdatedState(detail.messages)
+    val currentPendingQuestion by rememberUpdatedState(detail.pendingQuestion)
+    val streamContentCount = detail.messages.size + (if (detail.pendingQuestion != null) 1 else 0)
 
     fun jumpToCurrentConversation() {
         subTab = 0
-        val targetCount = detail.messages.size
+        val targetCount = detail.messages.size + (if (detail.pendingQuestion != null) 1 else 0)
         if (targetCount <= 0) return
         settingsStore?.saveSessionScrollPosition(
             sessionId = detail.session.id,
@@ -278,11 +300,44 @@ fun SessionDetailScreen(
         }
     }
 
-    LaunchedEffect(detail.session.id, detail.messages.isNotEmpty()) {
-        if (!initialScrollRestored && detail.messages.isNotEmpty()) {
+    fun jumpToPendingQuestion() {
+        subTab = 0
+        val pq = detail.pendingQuestion ?: return
+        val targetCount = detail.messages.size + 1
+        settingsStore?.saveSessionScrollPosition(
+            sessionId = detail.session.id,
+            anchorMessageId = CHAT_STREAM_BOTTOM_ANCHOR_KEY,
+            index = targetCount,
+            offset = 0,
+        )
+        scope.launch {
+            runCatching {
+                listState.scrollToBottomAnchor(targetCount)
+                val cardInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                    it.key == "pending_question_${pq.questionId}"
+                }
+                if (cardInfo == null || cardInfo.offset < 0) {
+                    listState.scrollToItem(detail.messages.size, 0)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(detail.session.id, streamContentCount > 0) {
+        if (!initialScrollRestored && streamContentCount > 0) {
             runCatching {
                 if (initialStartAtTop) {
                     listState.scrollToItem(0, 0)
+                } else if (detail.pendingQuestion != null) {
+                    val pq = detail.pendingQuestion
+                    lastAutoScrolledQuestionId = pq.questionId
+                    listState.scrollToBottomAnchor(streamContentCount)
+                    val cardInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                        it.key == "pending_question_${pq.questionId}"
+                    }
+                    if (cardInfo == null || cardInfo.offset < 0) {
+                        listState.scrollToItem(detail.messages.size, 0)
+                    }
                 } else {
                     val saved = settingsStore?.getSessionScrollPosition(detail.session.id)
                     if (saved != null && saved.anchorMessageId != CHAT_STREAM_BOTTOM_ANCHOR_KEY) {
@@ -290,17 +345,37 @@ fun SessionDetailScreen(
                         if (anchorIdx >= 0) {
                             listState.scrollToItem(anchorIdx, saved.offset)
                         } else if (saved.index >= detail.messages.size) {
-                            listState.scrollToBottomAnchor(detail.messages.size)
+                            listState.scrollToBottomAnchor(streamContentCount)
                         } else {
                             val boundedIdx = saved.index.coerceIn(0, detail.messages.lastIndex)
                             listState.scrollToItem(boundedIdx, saved.offset)
                         }
                     } else {
-                        listState.scrollToBottomAnchor(detail.messages.size)
+                        listState.scrollToBottomAnchor(streamContentCount)
                     }
                 }
             }
             initialScrollRestored = true
+        }
+    }
+
+    LaunchedEffect(detail.pendingQuestion?.questionId, initialScrollRestored) {
+        val pq = detail.pendingQuestion ?: return@LaunchedEffect
+        if (!initialScrollRestored) return@LaunchedEffect
+        if (lastAutoScrolledQuestionId != pq.questionId) {
+            lastAutoScrolledQuestionId = pq.questionId
+            if (!initialStartAtTop && subTab == 0) {
+                val targetCount = detail.messages.size + 1
+                runCatching {
+                    listState.scrollToBottomAnchor(targetCount)
+                    val cardInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                        it.key == "pending_question_${pq.questionId}"
+                    }
+                    if (cardInfo == null || cardInfo.offset < 0) {
+                        listState.scrollToItem(detail.messages.size, 0)
+                    }
+                }
+            }
         }
     }
 
@@ -317,12 +392,13 @@ fun SessionDetailScreen(
             .debounce(180L)
             .collect { (idx, offset, canForward) ->
                 val msgs = currentMessages
+                val totalCount = msgs.size + (if (currentPendingQuestion != null) 1 else 0)
                 if (msgs.isNotEmpty()) {
                     if (!canForward) {
                         settingsStore.saveSessionScrollPosition(
                             sessionId = detail.session.id,
                             anchorMessageId = CHAT_STREAM_BOTTOM_ANCHOR_KEY,
-                            index = msgs.size,
+                            index = totalCount,
                             offset = 0
                         )
                     } else if (idx in msgs.indices) {
@@ -341,11 +417,12 @@ fun SessionDetailScreen(
         onDispose {
             settingsStore?.saveSessionDraft(detail.session.id, latestDraft)
             if (initialScrollRestored && settingsStore != null && currentMessages.isNotEmpty()) {
+                val totalCount = currentMessages.size + (if (currentPendingQuestion != null) 1 else 0)
                 if (!listState.canScrollForward) {
                     settingsStore.saveSessionScrollPosition(
                         sessionId = detail.session.id,
                         anchorMessageId = CHAT_STREAM_BOTTOM_ANCHOR_KEY,
-                        index = currentMessages.size,
+                        index = totalCount,
                         offset = 0
                     )
                 } else {
@@ -362,19 +439,19 @@ fun SessionDetailScreen(
         }
     }
 
-    val lastMsgKey = remember(detail.messages) {
+    val lastMsgKey = remember(detail.messages, detail.pendingQuestion?.questionId) {
         val last = detail.messages.lastOrNull()
-        "${detail.messages.size}:${last?.id}:${last?.text?.length ?: 0}:${last?.status}"
+        "${detail.messages.size}:${last?.id}:${last?.text?.length ?: 0}:${last?.status}:${detail.pendingQuestion?.questionId.orEmpty()}"
     }
     LaunchedEffect(lastMsgKey) {
-        if (initialScrollRestored && subTab == 0 && detail.messages.isNotEmpty()) {
+        if (initialScrollRestored && subTab == 0 && streamContentCount > 0) {
             val nearBottom = !listState.canScrollForward ||
                 listState.layoutInfo.visibleItemsInfo.any {
                     it.key == CHAT_STREAM_BOTTOM_ANCHOR_KEY || it.index >= detail.messages.size
                 }
             if (nearBottom) {
                 runCatching {
-                    listState.scrollToBottomAnchor(detail.messages.size)
+                    listState.scrollToBottomAnchor(streamContentCount)
                 }
             }
         }
@@ -382,7 +459,7 @@ fun SessionDetailScreen(
 
     val showJumpToBottom by remember {
         derivedStateOf {
-            subTab == 0 && detail.messages.isNotEmpty() && listState.canScrollForward
+            subTab == 0 && streamContentCount > 0 && listState.canScrollForward
         }
     }
 
@@ -500,23 +577,58 @@ fun SessionDetailScreen(
                                     color = ClawColors.TextPrimary
                                 )
                             }
+                            val effectiveHeaderStatus = if (detail.pendingQuestion != null) "waiting_input" else detail.session.status
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                SessionStatusDot(detail.session.status)
+                                SessionStatusDot(effectiveHeaderStatus)
                                 Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = buildString {
-                                        append(statusLabel(detail.session.status))
-                                        append(" · ")
-                                        append(detail.session.project)
-                                        if (detail.syncing && detail.messages.isNotEmpty()) {
-                                            append(" · 同步中")
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ClawColors.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                if (effectiveHeaderStatus == "waiting_input") {
+                                    Surface(
+                                        color = ClawColors.WarningBg,
+                                        shape = ClawDimens.BadgeShape,
+                                        border = BorderStroke(1.dp, ClawColors.WarningBorder),
+                                        modifier = Modifier.testTag("detail_header_waiting_input_badge")
+                                    ) {
+                                        Text(
+                                            text = "等回答",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = ClawColors.Warning,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = buildString {
+                                            append(detail.session.project)
+                                            if (detail.syncing && detail.messages.isNotEmpty()) {
+                                                append(" · 同步中")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ClawColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                } else {
+                                    Text(
+                                        text = buildString {
+                                            append(statusLabel(effectiveHeaderStatus))
+                                            append(" · ")
+                                            append(detail.session.project)
+                                            if (detail.syncing && detail.messages.isNotEmpty()) {
+                                                append(" · 同步中")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ClawColors.TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     },
@@ -754,6 +866,15 @@ fun SessionDetailScreen(
                 }
             }
 
+            val activePendingQuestion = detail.pendingQuestion
+            if (activePendingQuestion != null && (subTab != 0 || showJumpToBottom)) {
+                PendingQuestionJumpStrip(
+                    pendingQuestion = activePendingQuestion,
+                    onJumpClick = { jumpToPendingQuestion() },
+                    modifier = Modifier.padding(horizontal = ClawDimens.ScreenPadding, vertical = 4.dp)
+                )
+            }
+
             // Compact ChatGPT-style Model Switcher Strip
             Surface(
                 color = ClawColors.Surface,
@@ -907,7 +1028,7 @@ fun SessionDetailScreen(
                 }
             }
 
-            if (detail.loading && detail.messages.isEmpty()) {
+            if (detail.loading && detail.messages.isEmpty() && detail.pendingQuestion == null) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -926,11 +1047,23 @@ fun SessionDetailScreen(
                         0 -> MessageStreamList(
                             source = detail.session.source,
                             messages = detail.messages,
+                            symbolManifest = symbolManifest,
+                            pendingQuestion = detail.pendingQuestion,
+                            sendingQuestionAnswer = actionFeedback.sending,
                             listState = listState,
                             desktopOnline = desktopOnline,
                             onCopyText = { txt, label -> copyTextWithToast(txt, label) },
                             onOpenFreeSelect = { txt -> freeCopyDialogText = txt },
-                            onDirectFileDownload = onDirectFileDownload
+                            onDirectFileDownload = onDirectFileDownload,
+                            onSubmitQuestionAnswer = { qId, qIdx, optIndices, freeTxt, multiAnswers ->
+                                gateWriteWithOptionalPin(
+                                    title = "确认提交回答",
+                                    subtitle = "请输入安全 PIN 后向桌面会话提交回答",
+                                    forcePin = false
+                                ) {
+                                    onAnswerQuestion(qId, qIdx, optIndices, freeTxt, multiAnswers)
+                                }
+                            }
                         )
                         1 -> SubagentsList(detail.subagents)
                         2 -> ArtifactsList(
@@ -1329,6 +1462,9 @@ private fun ChatComposerBottomBar(
     onSend: () -> Unit,
 ) {
     val draft = draftFieldValue.text
+    val parsedDraft = remember(draft, symbolManifest) {
+        parseStructuredMessageTokens(text = draft, manifest = symbolManifest)
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1498,6 +1634,15 @@ private fun ChatComposerBottomBar(
                     border = assistChipBorder,
                     leadingIcon = { Icon(Icons.Rounded.Summarize, contentDescription = null, modifier = Modifier.size(14.dp)) },
                     label = { Text("先汇报进度", style = MaterialTheme.typography.labelMedium) }
+                )
+            }
+
+            if (parsedDraft.tokens.isNotEmpty()) {
+                ComposerStructuredTokensRow(
+                    tokens = parsedDraft.tokens,
+                    onRemoveToken = { tok ->
+                        onDraftFieldChange(removeStructuredTokenFromDraft(draftFieldValue, tok))
+                    },
                 )
             }
 
@@ -1770,13 +1915,17 @@ private suspend fun LazyListState.scrollToBottomAnchor(messageCount: Int) {
 private fun MessageStreamList(
     source: String = "antigravity",
     messages: List<ChatMessageUi>,
+    symbolManifest: SymbolManifestState? = null,
+    pendingQuestion: PendingQuestionUi? = null,
+    sendingQuestionAnswer: Boolean = false,
     listState: LazyListState,
     desktopOnline: Boolean,
     onCopyText: (String, String) -> Unit,
     onOpenFreeSelect: (String) -> Unit,
     onDirectFileDownload: (String, String) -> Unit,
+    onSubmitQuestionAnswer: (String, Int, List<Int>, String, List<QuestionAnswerItemUi>) -> Unit = { _, _, _, _, _ -> },
 ) {
-    if (messages.isEmpty()) {
+    if (messages.isEmpty() && pendingQuestion == null) {
         val emptyNorm = normalizeClientSource(source)
         val emptyTint = when {
             emptyNorm == "antigravity" -> Color.Unspecified
@@ -1831,6 +1980,7 @@ private fun MessageStreamList(
             if (msg.role == "user") {
                 UserMessageBubble(
                     msg = msg,
+                    symbolManifest = symbolManifest,
                     desktopOnline = desktopOnline,
                     onCopyText = onCopyText,
                     onOpenFreeSelect = onOpenFreeSelect,
@@ -1846,6 +1996,19 @@ private fun MessageStreamList(
                 )
             }
         }
+        if (pendingQuestion != null) {
+            item(
+                key = "pending_question_${pendingQuestion.questionId}",
+                contentType = "pending_question"
+            ) {
+                PendingQuestionCard(
+                    pendingQuestion = pendingQuestion,
+                    desktopOnline = desktopOnline,
+                    sending = sendingQuestionAnswer,
+                    onSubmitAnswer = onSubmitQuestionAnswer,
+                )
+            }
+        }
         item(key = CHAT_STREAM_BOTTOM_ANCHOR_KEY, contentType = "bottom_anchor") {
             Spacer(
                 modifier = Modifier
@@ -1857,10 +2020,513 @@ private fun MessageStreamList(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun PendingQuestionJumpStrip(
+    pendingQuestion: PendingQuestionUi,
+    onJumpClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val firstPrompt = pendingQuestion.questions.firstOrNull()?.question?.trim().orEmpty()
+        .ifBlank { "Agent 正在等待您的回答" }
+    Surface(
+        onClick = onJumpClick,
+        color = ClawColors.WarningBg,
+        shape = ClawDimens.NestedShape,
+        border = BorderStroke(1.dp, ClawColors.WarningBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pending_question_jump_strip")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            PulsingStatusDot(color = ClawColors.Warning, sizeDp = 7)
+            Text(
+                text = "待回答：$firstPrompt",
+                style = MaterialTheme.typography.labelMedium,
+                color = ClawColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                color = ClawColors.Primary,
+                contentColor = ClawColors.OnPrimary,
+                shape = ClawDimens.BadgeShape,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "去回答",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = ClawColors.OnPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                        contentDescription = null,
+                        tint = ClawColors.OnPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PendingQuestionCard(
+    pendingQuestion: PendingQuestionUi,
+    desktopOnline: Boolean = true,
+    sending: Boolean = false,
+    onSubmitAnswer: (
+        questionId: String,
+        questionIndex: Int,
+        optionIndices: List<Int>,
+        freeText: String,
+        answers: List<QuestionAnswerItemUi>,
+    ) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var selectedOptionsByQuestion by remember(pendingQuestion.questionId) {
+        mutableStateOf<Map<Int, Set<Int>>>(emptyMap())
+    }
+    var freeTextByQuestion by remember(pendingQuestion.questionId) {
+        mutableStateOf<Map<Int, String>>(emptyMap())
+    }
+
+    val questions = pendingQuestion.questions
+    val isMultiQuestionCard = questions.size > 1
+    val answeredCount = questions.count { q ->
+        val sel = selectedOptionsByQuestion[q.index].orEmpty()
+        val txt = freeTextByQuestion[q.index]?.trim().orEmpty()
+        sel.isNotEmpty() || txt.isNotEmpty()
+    }
+    val canSubmit = desktopOnline && !sending && answeredCount > 0
+
+    Card(
+        shape = ClawDimens.CardShape,
+        colors = CardDefaults.cardColors(containerColor = ClawColors.Surface),
+        border = BorderStroke(1.2.dp, ClawColors.WarningBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pending_question_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(ClawDimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Card Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.LiveHelp,
+                        contentDescription = null,
+                        tint = ClawColors.Warning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "等待您的回答",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = ClawColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val modeBadgeText = when {
+                    isMultiQuestionCard -> "共 ${questions.size} 题"
+                    questions.firstOrNull()?.isMultiSelect == true -> "可多选"
+                    else -> "单选"
+                }
+                Surface(
+                    color = ClawColors.WarningBg,
+                    shape = ClawDimens.BadgeShape,
+                    border = BorderStroke(1.dp, ClawColors.WarningBorder)
+                ) {
+                    Text(
+                        text = modeBadgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = ClawColors.Warning,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            questions.forEachIndexed { visualIdx, q ->
+                if (visualIdx > 0) {
+                    HorizontalDivider(color = ClawColors.Border, thickness = 1.dp)
+                }
+                QuestionItemSection(
+                    questionItem = q,
+                    visualNumber = if (isMultiQuestionCard) visualIdx + 1 else null,
+                    selectedOptionIndices = selectedOptionsByQuestion[q.index].orEmpty(),
+                    freeText = freeTextByQuestion[q.index].orEmpty(),
+                    allowFreeText = q.allowFreeText && pendingQuestion.allowFreeText,
+                    enabled = desktopOnline && !sending,
+                    onToggleOption = { optNum ->
+                        val curSet = selectedOptionsByQuestion[q.index].orEmpty()
+                        if (q.isMultiSelect) {
+                            val nextSet = if (optNum in curSet) curSet - optNum else curSet + optNum
+                            selectedOptionsByQuestion = selectedOptionsByQuestion + (q.index to nextSet)
+                        } else {
+                            selectedOptionsByQuestion = selectedOptionsByQuestion + (q.index to setOf(optNum))
+                            if (!freeTextByQuestion[q.index].isNullOrEmpty()) {
+                                freeTextByQuestion = freeTextByQuestion + (q.index to "")
+                            }
+                        }
+                    },
+                    onFreeTextChange = { nextText ->
+                        freeTextByQuestion = freeTextByQuestion + (q.index to nextText)
+                        if (nextText.isNotBlank() && !q.isMultiSelect) {
+                            selectedOptionsByQuestion = selectedOptionsByQuestion + (q.index to emptySet())
+                        }
+                    }
+                )
+            }
+
+            // Submit Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = when {
+                        !desktopOnline -> "桌面离线，恢复连接后可提交"
+                        isMultiQuestionCard -> "已填写 $answeredCount / ${questions.size} 题"
+                        else -> "选择选项或输入自定义内容"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (!desktopOnline) ClawColors.Warning else ClawColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = {
+                        if (!isMultiQuestionCard) {
+                            val q = questions.first()
+                            val opts = selectedOptionsByQuestion[q.index].orEmpty().sorted()
+                            val txt = freeTextByQuestion[q.index]?.trim().orEmpty()
+                            if (!q.isMultiSelect && txt.isNotEmpty() && opts.isEmpty()) {
+                                onSubmitAnswer(pendingQuestion.questionId, q.index, emptyList(), txt, emptyList())
+                            } else if (opts.isNotEmpty() && txt.isEmpty()) {
+                                onSubmitAnswer(pendingQuestion.questionId, q.index, opts, "", emptyList())
+                            } else {
+                                onSubmitAnswer(pendingQuestion.questionId, q.index, opts, txt, emptyList())
+                            }
+                        } else {
+                            val builtAnswers = questions.map { q ->
+                                val opts = selectedOptionsByQuestion[q.index].orEmpty().sorted()
+                                val txt = freeTextByQuestion[q.index]?.trim().orEmpty()
+                                if (opts.isEmpty() && txt.isEmpty()) {
+                                    QuestionAnswerItemUi(
+                                        questionIndex = q.index,
+                                        skipped = true,
+                                    )
+                                } else {
+                                    QuestionAnswerItemUi(
+                                        questionIndex = q.index,
+                                        optionIndices = opts,
+                                        freeText = txt,
+                                        skipped = false,
+                                    )
+                                }
+                            }
+                            onSubmitAnswer(pendingQuestion.questionId, 0, emptyList(), "", builtAnswers)
+                        }
+                    },
+                    enabled = canSubmit,
+                    shape = ClawDimens.NestedShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ClawColors.Primary,
+                        contentColor = ClawColors.OnPrimary,
+                        disabledContainerColor = ClawColors.SurfaceElevated,
+                        disabledContentColor = ClawColors.TextMuted,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 9.dp),
+                    modifier = Modifier.testTag("question_submit_btn")
+                ) {
+                    if (sending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp,
+                            color = ClawColors.OnPrimary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("提交中...", style = MaterialTheme.typography.labelMedium)
+                    } else {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("提交回答", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestionItemSection(
+    questionItem: QuestionItemUi,
+    visualNumber: Int?,
+    selectedOptionIndices: Set<Int>,
+    freeText: String,
+    allowFreeText: Boolean,
+    enabled: Boolean,
+    onToggleOption: (Int) -> Unit,
+    onFreeTextChange: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("question_section_${questionItem.index}"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Question Prompt Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = if (visualNumber != null) "Q$visualNumber. ${questionItem.question}" else questionItem.question,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = ClawColors.TextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (visualNumber != null && questionItem.isMultiSelect) {
+                Surface(
+                    color = ClawColors.PrimarySoft,
+                    shape = ClawDimens.BadgeShape,
+                    border = BorderStroke(1.dp, ClawColors.PrimaryBorder)
+                ) {
+                    Text(
+                        text = "可多选",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        color = ClawColors.Primary,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        // Numbered Option Rows (1..N)
+        questionItem.options.forEachIndexed { idxZero, opt ->
+            val optNumber = if (opt.index > 0) opt.index else (idxZero + 1)
+            val isRecommended = opt.isRecommended || questionItem.recommendedOption == optNumber
+            val isSelected = optNumber in selectedOptionIndices
+
+            val bgColor = when {
+                isSelected -> ClawColors.PrimarySoft
+                isRecommended -> ClawColors.AccentSoft.copy(alpha = 0.5f)
+                else -> ClawColors.SurfaceElevated
+            }
+            val borderStroke = when {
+                isSelected -> BorderStroke(1.5.dp, ClawColors.Primary)
+                isRecommended -> BorderStroke(1.dp, ClawColors.AccentBorder)
+                else -> ClawDimens.HairlineBorder
+            }
+
+            Surface(
+                color = bgColor,
+                shape = ClawDimens.NestedShape,
+                border = borderStroke,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(ClawDimens.NestedShape)
+                    .clickable(
+                        enabled = enabled,
+                        role = if (questionItem.isMultiSelect) Role.Checkbox else Role.RadioButton,
+                        onClick = { onToggleOption(optNumber) }
+                    )
+                    .semantics { selected = isSelected }
+                    .testTag("question_option_${questionItem.index}_$optNumber")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Radio or Checkbox Indicator
+                    if (questionItem.isMultiSelect) {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(if (isSelected) ClawColors.Primary else Color.Transparent)
+                                .let { mod ->
+                                    if (isSelected) mod
+                                    else mod.background(ClawColors.Canvas.copy(alpha = 0.4f))
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = ClawColors.OnPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            } else {
+                                Surface(
+                                    color = Color.Transparent,
+                                    shape = RoundedCornerShape(5.dp),
+                                    border = BorderStroke(1.2.dp, ClawColors.TextMuted),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {}
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = Color.Transparent,
+                            shape = CircleShape,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.6.dp else 1.2.dp,
+                                color = if (isSelected) ClawColors.Primary else ClawColors.TextMuted
+                            ),
+                            modifier = Modifier.size(18.dp)
+                        ) {
+                            if (isSelected) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(ClawColors.Primary)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 1..N Option Number Pill
+                    Surface(
+                        color = if (isSelected) ClawColors.Primary else ClawColors.Surface,
+                        shape = RoundedCornerShape(5.dp),
+                        border = if (isSelected) null else ClawDimens.HairlineBorder,
+                    ) {
+                        Text(
+                            text = optNumber.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            ),
+                            color = if (isSelected) ClawColors.OnPrimary else ClawColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.5.dp)
+                        )
+                    }
+
+                    // Option Label + Optional Description
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = opt.label,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected || isRecommended) FontWeight.SemiBold else FontWeight.Normal
+                            ),
+                            color = ClawColors.TextPrimary
+                        )
+                        if (opt.description.isNotBlank()) {
+                            Text(
+                                text = opt.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ClawColors.TextSecondary
+                            )
+                        }
+                    }
+
+                    // Recommended Highlight Badge
+                    if (isRecommended) {
+                        Surface(
+                            color = ClawColors.AccentSoft,
+                            shape = ClawDimens.BadgeShape,
+                            border = BorderStroke(1.dp, ClawColors.AccentBorder),
+                            modifier = Modifier.testTag("question_option_recommended_${questionItem.index}_$optNumber")
+                        ) {
+                            Text(
+                                text = "推荐",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = ClawColors.Accent,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Custom Free-Text Input
+        if (allowFreeText) {
+            OutlinedTextField(
+                value = freeText,
+                onValueChange = onFreeTextChange,
+                enabled = enabled,
+                shape = ClawDimens.NestedShape,
+                colors = clawTextFieldColors(),
+                placeholder = {
+                    Text(
+                        text = "其他 / 输入自由文本回答...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClawColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                maxLines = 3,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("question_free_text_${questionItem.index}")
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun UserMessageBubble(
     msg: ChatMessageUi,
+    symbolManifest: SymbolManifestState? = null,
     desktopOnline: Boolean,
     onCopyText: (String, String) -> Unit,
     onOpenFreeSelect: (String) -> Unit,
@@ -1868,6 +2534,13 @@ private fun UserMessageBubble(
 ) {
     val displayClean = remember(msg.text) { cleanDisplayProse(msg.text) }
     val detectedFiles = remember(msg.text) { extractDesktopFileLinks(msg.text) }
+    val parsedStructured = remember(displayClean, msg.commands, symbolManifest) {
+        parseStructuredMessageTokens(
+            text = displayClean,
+            serverCommands = msg.commands,
+            manifest = symbolManifest,
+        )
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1882,17 +2555,107 @@ private fun UserMessageBubble(
             modifier = Modifier
                 .widthIn(max = 310.dp)
                 .clip(RoundedCornerShape(18.dp, 6.dp, 18.dp, 18.dp))
-                .combinedClickable(
-                    onClick = {},
-                    onLongClick = { onOpenFreeSelect(displayClean) }
-                )
+                .pointerInput(displayClean) {
+                    detectTapGestures(onLongPress = { onOpenFreeSelect(displayClean) })
+                }
+                .semantics {
+                    onLongClick(label = "自由选词") {
+                        onOpenFreeSelect(displayClean)
+                        true
+                    }
+                }
         ) {
-            Text(
-                text = displayClean,
-                style = MaterialTheme.typography.bodyLarge,
-                color = ClawColors.UserBubbleText,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-            )
+            if (parsedStructured.bubbleCommandBadges.isNotEmpty()) {
+                val bubbleIsDark = ClawColors.UserBubbleBg.luminance() < 0.48f
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    FlowRow(
+                        modifier = Modifier.testTag("user_bubble_command_badges"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        parsedStructured.bubbleCommandBadges.forEach { badge ->
+                            val cmdLower = badge.displayToken.removePrefix("/").removePrefix("$").lowercase()
+                            val badgeIcon = when {
+                                badge.kind == StructuredTokenKind.SKILL -> Icons.Rounded.AutoAwesome
+                                cmdLower == "swarm" -> Icons.Rounded.Bolt
+                                cmdLower == "goal" -> Icons.Rounded.Flag
+                                else -> Icons.Rounded.Terminal
+                            }
+                            val badgeBg = if (bubbleIsDark) {
+                                Color.Black.copy(alpha = 0.28f)
+                            } else {
+                                Color.White.copy(alpha = 0.78f)
+                            }
+                            val badgeBorder = when {
+                                badge.kind == StructuredTokenKind.SKILL ->
+                                    if (bubbleIsDark) ClawColors.BadgeCodexBorder else ClawColors.Primary.copy(alpha = 0.45f)
+                                cmdLower == "swarm" ->
+                                    if (bubbleIsDark) Color(0xFF93C5FD).copy(alpha = 0.55f) else ClawColors.Primary.copy(alpha = 0.45f)
+                                else ->
+                                    if (bubbleIsDark) ClawColors.Accent.copy(alpha = 0.65f) else ClawColors.Accent.copy(alpha = 0.50f)
+                            }
+                            val badgeIconTint = when {
+                                badge.kind == StructuredTokenKind.SKILL ->
+                                    if (bubbleIsDark) ClawColors.BadgeCodexText else ClawColors.Primary
+                                cmdLower == "swarm" ->
+                                    if (bubbleIsDark) Color(0xFF93C5FD) else ClawColors.Primary
+                                else ->
+                                    ClawColors.Accent
+                            }
+
+                            Surface(
+                                color = badgeBg,
+                                contentColor = ClawColors.UserBubbleText,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, badgeBorder),
+                                modifier = Modifier.testTag("user_bubble_badge_${badge.displayToken}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = badgeIcon,
+                                        contentDescription = null,
+                                        tint = badgeIconTint,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = badge.displayToken,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                        ),
+                                        color = ClawColors.UserBubbleText,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (parsedStructured.remainingBody.isNotBlank()) {
+                        Text(
+                            text = parsedStructured.remainingBody,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = ClawColors.UserBubbleText,
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = displayClean,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = ClawColors.UserBubbleText,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
         }
 
         if (detectedFiles.isNotEmpty()) {
@@ -2768,7 +3531,7 @@ fun SourceBadge(source: String) {
 fun SessionStatusDot(status: String) {
     val color = when (status) {
         "running" -> ClawColors.Success
-        "waiting_approval" -> ClawColors.Warning
+        "waiting_approval", "waiting_input" -> ClawColors.Warning
         "error" -> ClawColors.Error
         else -> ClawColors.TextMuted
     }
@@ -2783,6 +3546,7 @@ fun SessionStatusDot(status: String) {
 fun statusLabel(status: String): String = when (status) {
     "running" -> "运行中"
     "waiting_approval" -> "等确认"
+    "waiting_input" -> "等回答"
     "error" -> "报错"
     else -> "已完成"
 }

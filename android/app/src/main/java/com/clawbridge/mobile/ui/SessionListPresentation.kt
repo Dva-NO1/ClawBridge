@@ -252,6 +252,7 @@ internal fun buildSessionDisplayModel(item: SessionSummaryUi): SessionDisplayMod
         append(item.source).append(' ')
         if (item.source == "antigravity") append("agy ")
         if (item.source == "dsh") append("deepseek ")
+        if (item.status == "waiting_input") append("等回答 waiting_input ")
     }.lowercase(Locale.ROOT)
 
     return SessionDisplayModel(
@@ -277,11 +278,12 @@ internal fun matchesSessionFilters(
     if (sourceFilter == "dsh" && model.raw.source != "dsh") return false
 
     val st = model.raw.status
+    val isWaiting = st == "waiting_approval" || st == "waiting_input"
     val statusOk = when (statusFilter) {
         SessionStatusFilter.ALL -> true
         SessionStatusFilter.RUNNING -> st == "running"
-        SessionStatusFilter.WAITING -> st == "waiting_approval"
-        SessionStatusFilter.DONE -> st != "running" && st != "waiting_approval"
+        SessionStatusFilter.WAITING -> isWaiting
+        SessionStatusFilter.DONE -> st != "running" && !isWaiting
     }
     if (!statusOk) return false
 
@@ -293,7 +295,7 @@ internal fun matchesSessionFilters(
 
 private fun sessionPriorityRank(status: String): Int = when (status) {
     "running" -> 0
-    "waiting_approval" -> 1
+    "waiting_approval", "waiting_input" -> 1
     "error" -> 2
     else -> 3
 }
@@ -432,7 +434,7 @@ internal fun buildSessionListEntries(
             .map { (proj, items) ->
                 val sortedItems = items.sortedWith(ACTIVE_FIRST_COMPARATOR)
                 val hasRunning = sortedItems.any { it.raw.status == "running" }
-                val hasWaiting = sortedItems.any { it.raw.status == "waiting_approval" }
+                val hasWaiting = sortedItems.any { it.raw.status == "waiting_approval" || it.raw.status == "waiting_input" }
                 val latestTs = sortedItems.maxOf { it.raw.updatedAt }
                 ProjectBucket(proj, sortedItems, hasRunning, hasWaiting, latestTs)
             }

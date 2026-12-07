@@ -1,12 +1,12 @@
 # ClawBridge Windows 电脑端桌面桥（`bridge/`）详细安装与使用指南
 
-> 返回仓库首页：[../README.md](../README.md) ｜ Android 手机端指南：[../android/README.md](../android/README.md) ｜ AI 自动化部署手册：[../docs/AGENT_DEPLOY.md](../docs/AGENT_DEPLOY.md)
+> 返回仓库首页：[../README.md](../README.md) ｜ Android 手机端指南：[../android/README.md](../android/README.md) ｜ iOS 手机端指南：[../ios/README.md](../ios/README.md) ｜ AI 自动化部署手册：[../docs/AGENT_DEPLOY.md](../docs/AGENT_DEPLOY.md)
 
-`bridge/` 是运行在 Windows 电脑上的后台守护服务与系统托盘控制台（`ClawBridgeDesktop.exe`），供**手机端 App（`android/`）**远程或局域网管理电脑上的 **Antigravity** 与 **Codex CLI**。
+`bridge/` 是运行在 Windows 电脑上的后台守护服务与系统托盘控制台（`ClawBridgeDesktop.exe`），供**手机端 App（Android [`android/`](../android/README.md) 与 iOS [`ios/`](../ios/README.md)）**远程或局域网管理电脑上的 **Antigravity** 与 **Codex CLI**。
 
 > **与 Agent 版的区别与共存说明**：
-> - `bridge/` 服务于**人类在手机 App 上交互操作**（看双端额度、看实时对话流、点通知审批、传图传文件、切换模型），Windows 计划任务名为 `ClawBridge`，配置目录为 `%APPDATA%\clawbridge\`。
-> - 如果你需要让**另一台云端 AI Agent 通过命令行 JSON 自动给电脑派活**，请使用 [`../agent/`](../agent/README.md)（计划任务名为 `ClawBridgeAgentHost`，配置目录为 `%APPDATA%\clawbridge-agent\`）。两者进程、端口、目录完全独立，可在同一台电脑同时开机运行。
+> - `bridge/` 服务于**人类在手机 App 上交互操作**（看双端额度、看实时对话流、点锁屏通知审批或直接回答 Antigravity `ask_question` 选择题/自由文本问题、传图传文件、切换模型），Windows 计划任务名为 `ClawBridge`，配置目录为 `%APPDATA%\clawbridge\`。
+> - 如果你需要让**另一台云端 AI Agent 通过命令行 JSON 自动给电脑派活**（含自动检测 `waiting_input` 并通过 `task answer` 无头回答问题），请使用 [`../agent/`](../agent/README.md)（计划任务名为 `ClawBridgeAgentHost`，配置目录为 `%APPDATA%\clawbridge-agent\`）。两者进程、端口、目录完全独立，可在同一台电脑同时开机运行。
 
 ---
 
@@ -133,7 +133,57 @@ node --no-warnings .\src\index.mjs
      ```
    - 随后运行 `node --no-warnings .\bridge\src\index.mjs --show-pair-code` 获取新生成的 6 位码，在第二部手机上输入即可——**已绑定的第一部手机不会掉线，两台设备可同时在线查看与操作**。
 
-### 4.3 开机自启管理、重启与卸载
+### 4.3 Antigravity `ask_question`（`waiting_input`）实时推送与多手机幂等回答
+
+当桌面端 Antigravity 在任务执行中调用内置 `ask_question` 工具暂停等待用户选择方案时，桌面桥会自动完成全链路无头桥接（无需操控电脑鼠标键盘）：
+
+1. **步骤级实时等待探测（`waiting_input`）**：通过本地 Hub ConnectRPC `GetAllCascadeTrajectories`（400ms 智能缓存 + 双 CSRF 校验头，自动穿透 SQLite `not_fully_idle === 1` 假运行态）捕获 `CORTEX_STEP_STATUS_WAITING` 步骤，配合 `transcript_full.jsonl` 参数补全，在 `session.list` 中标记 `status: "waiting_input"`（手机显示 **「等回答」**），并在 `session.stream`（`mode: "snapshot"`）顶层下发完整 `pendingQuestion`（含 `questionId`、`stepIndex`、`allowFreeText`、1..N 编号 `options[]` 与 `isRecommended` 推荐项）。
+2. **手机系统推送通知（`question.pending`）**：首次检测到新 `questionId` 时自动向在线手机推送 `event.notify`（`category: "question.pending"`，标题 **`💬 等待您的回答 · <项目名>`**，自带幂等去重）；回答提交且会话继续运行至结束后，仍正常触发 `waiting_input -> done` 的 `task.done` 完成通知。
+3. **无头交互回填与多手机防抢答（`session.question.answer` → `session.question.ack`）**：手机端通过 `PendingQuestionCard` 点选单选/多选选项、填写自定义自由文本（`writeInResponse`）或提交多题 `answers[]` 时，桌面桥直接调用 `LanguageCascade` 官方 `HandleCascadeUserInteraction` 解除挂起，并对同一 `questionId` 执行同步幂等互斥锁——第二台同时点击提交的手机会收到明确的 `session.question.ack`（`ok: false, code: "already_answered"`），绝不重复提交。
+4. **本地专项回归自测**（零外部网络依赖）：
+   ```powershell
+   node --no-warnings .\bridge\src\selftest-question.mjs
+   # 预期输出：ALL 7 ANTIGRAVITY QUESTION BRIDGE SELF-TEST CHECKS PASSED
+   ```
+
+### 4.4 原生结构化斜杠命令（`/swarm`、`/goal`）、`$skill` 与 `@file` 作用域桥接
+
+当手机端通过 `chat.send`（或新建项目首条提示词）发送带斜杠命令、技能或工作区文件引用的消息时，桌面桥（`bridge/src/antigravity-executor.mjs` + `session-service.mjs`）直接对接 Antigravity Hub 原生结构化 ConnectRPC 协议：
+
+1. **动态目录拉取与 `StartCascade` 工作区绑定修复**：
+   - 新建项目会话调用 `LanguageServerService/StartCascade` 时严格传 `workspaceUris: [wsUri]`（避免与互斥字段 `projectEnvConfig` 混传触发 HTTP 400）；
+   - 通过 60s 缓存的 `GetCascadeModelConfigData` 自动解析合法 `MODEL_PLACEHOLDER_*`，并按工作区 15s 缓存拉取 `GetSlashCommands` 与 `GetAllWorkflows` 实时定义。
+2. **严格行首前缀（Index-0）解析与防纯文本降级**：
+   - 仅将消息开头空白分隔前缀中的 `/` 命令（`/swarm`、`/goal`、8 个系统命令、技能命令、`/workflow`）与 `$已知Skill` 转换为 `SlashCommandScopeItem` / `RecipeScopeItem`（首次出现顺序去重；句中提及 `/swarm` 保持普通 `{ text }` 零误触发）；非反引号内真实存在的工作区 `@相对路径` 转换为 `PathScopeItem`（`item.file` / `item.directory`）；
+   - 通过 `SendUserCascadeMessage`（`deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION"`）原样投递，且一旦 `hasStructuredScopeItems === true` **严禁降级至纯文本 `agentapi`/CDP 通道**，保证 `/swarm`（生成 `.system_generated/swarm/`）与 `/goal`（激活 Go 服务端 `goal_stop` 钩子）100% 平台级生效。
+3. **桌面专属命令明确拦截（`unsupported_slash_command`）**：
+   - 当消息行首包含无服务端定义的桌面 UI 本地拦截命令（`/feedback`、`/btw`、`/help`）或 `agy` TUI 命令（`/usage`、`/mcp`、`/skills`）时，`chat.ack` 立即返回 `{ ok: false, code: "unsupported_slash_command", error: "'/<cmd>' 仅限桌面本地界面/CLI 使用，不支持远程下发（配额/技能可在手机端界面直接查看）" }`（完整 8 类命令对照详见仓库首页 [../README.md](../README.md) 中的「远程指令与符号支持矩阵」）。
+4. **`session.stream` 结构化回显与递归子代追踪**：
+   - 自动补齐截断 `USER_INPUT` 行，提取 `[Slash Command]` 与 `[Workflow]` 填充用户消息 `commands: string[]`（含 `/compact` 检查点识别），将服务端回显的 `@[relPath]` 与工作区内 `@[absPath]` 统一还原为 `@relPath`，并通过 SQLite `WITH RECURSIVE descendants` 完整统计多层嵌套蜂群子智能体。
+
+### 4.5 本地离线回归自测套件（安装后一键验证全链路）
+
+无需公网 VPS、也不会改动你的正式 `%APPDATA%\clawbridge` 配置，在仓库根目录依次运行以下 4 条自测命令即可完整校验双模传输、符号清单、`ask_question` 无头问答与结构化斜杠命令桥接：
+
+```powershell
+# 1. 双模式（WAN Relay + LAN Direct）鉴权、配对、UDP 零凭据与限速安全回环自测
+node --no-warnings .\bridge\src\selftest-loopback.mjs
+# 预期输出：ALL 8 P2 DUAL-MODE LOOPBACK & SECURITY CHECKS PASSED!
+
+# 2. `/` 命令、`$` 技能与 `@` 工作区文件动态符号清单扫描与敏感路径过滤自测
+node --no-warnings .\bridge\src\selftest-symbol-manifest.mjs
+# 预期输出：BRIDGE_SYMBOL_MANIFEST_SELFTEST_PASSED (...)
+
+# 3. Antigravity ask_question (waiting_input / question.pending / 多手机幂等回答锁) 自测
+node --no-warnings .\bridge\src\selftest-question.mjs
+# 预期输出：ALL 7 ANTIGRAVITY QUESTION BRIDGE SELF-TEST CHECKS PASSED
+
+# 4. 原生结构化 /swarm、/goal、$skill、@file 双步 ConnectRPC 与桌面专属命令拦截自测
+node --no-warnings .\bridge\src\selftest-slash-commands.mjs
+# 预期输出：BRIDGE_SLASH_COMMANDS_SELFTEST_PASSED (all 5 suites green)
+```
+
+### 4.6 开机自启管理、重启与卸载
 
 ```powershell
 # 查看开机自启计划任务状态
@@ -165,3 +215,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\bridge\scripts\uninstall-b
      ```powershell
      Get-ChildItem "$env:APPDATA\clawbridge\logs" | Sort-Object LastWriteTime -Descending | Select-Object -First 1 | Get-Content -Tail 50
      ```
+5. **手机发送 `/swarm` 或 `/goal` 没有激活原生蜂群/目标续跑，或收到 `unsupported_slash_command` 报错？**
+   - **检查行首位置**：`/` 命令与 `$skill` 必须位于整条消息**最开头的空白分隔前缀**中（如 `/swarm /goal 重构模块`）；若前面有普通文字（如 `请用 /swarm 帮我...`），桥端会按严格防误触规则将其作为普通纯文本发送。
+   - **区分桌面/TUI 专属命令**：`/usage`、`/mcp`、`/skills`、`/feedback`、`/btw`、`/help` 在 Antigravity `LanguageServerService/GetSlashCommands` 中无服务端 RPC 定义，桥端会主动以 `unsupported_slash_command` 拒绝（请在手机首页查看四池配额、在输入框敲 `$` 查看技能、或发 `/plugin` 管理插件）。
+   - **运行本地自测定位**：在电脑终端运行 `node --no-warnings .\bridge\src\selftest-slash-commands.mjs`，确认输出 `BRIDGE_SLASH_COMMANDS_SELFTEST_PASSED`；若已升级仓库代码但后台仍是旧进程，按上方 `4.6` 节重启一次 `ClawBridge` 计划任务即可。
+6. **电脑上 Antigravity 停在 `ask_question` 提问，但手机未显示「等回答」卡片或提交时报 `already_answered`？**
+   - **确认桌面桥已更新并重启**：运行 `node --no-warnings .\bridge\src\selftest-question.mjs` 确认输出 `ALL 7 ANTIGRAVITY QUESTION BRIDGE SELF-TEST CHECKS PASSED`，并重启 `ClawBridge` 计划任务使最新无头问答模块生效。
+   - **`already_answered` / `no_pending_question` 说明**：桌面桥对同一 `questionId` 设有同步防抢答幂等锁；当另一台同时在线的手机、Agent CLI 或电脑桌面窗口已率先提交回答时，后点击的设备会收到该提示并自动刷新至最新执行流，属于正常并发保护。

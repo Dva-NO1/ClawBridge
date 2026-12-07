@@ -125,17 +125,23 @@ final class ProtocolGoldenVectorsTests: XCTestCase {
 
     // MARK: - Tests
 
-    func testAll53MessageTypesCoveredAndExact() throws {
+    func testAll55MessageTypesCoveredAndExact() throws {
         let bundle = try loadGoldenBundle()
         XCTAssertEqual(bundle.protocolVersion, ProtocolConstants.version)
-        XCTAssertGreaterThanOrEqual(bundle.totalVectorCount, 160)
+        XCTAssertGreaterThanOrEqual(bundle.totalVectorCount, 170)
 
         let swiftSet = Set(ProtocolMessageType.allCases.map(\.rawValue))
         let vectorSet = Set(bundle.allMessageTypes)
         XCTAssertEqual(swiftSet, vectorSet, "ProtocolMessageType cases must match allMessageTypes 1:1")
-        XCTAssertEqual(ProtocolMessageType.allCases.count, 53)
+        XCTAssertEqual(ProtocolMessageType.allCases.count, 55)
         XCTAssertTrue(swiftSet.contains("symbol.manifest.get"))
         XCTAssertTrue(swiftSet.contains("symbol.manifest.data"))
+        XCTAssertTrue(swiftSet.contains("session.question.answer"))
+        XCTAssertTrue(swiftSet.contains("session.question.ack"))
+        XCTAssertTrue(ProtocolMessageType.sessionQuestionAnswer.isNonReplayableMutation)
+        XCTAssertFalse(ProtocolMessageType.sessionQuestionAnswer.isReadOnlySyncQuery)
+        XCTAssertEqual(ProtocolMessageType.sessionQuestionAnswer.direction, .phoneToServer)
+        XCTAssertEqual(ProtocolMessageType.sessionQuestionAck.direction, .serverToPhone)
     }
 
     func testAllPositiveVectorsDecodeAndRoundTripWithoutExtraKeys() throws {
@@ -257,6 +263,40 @@ final class ProtocolGoldenVectorsTests: XCTestCase {
                 XCTAssertEqual(manifest.skills, [SymbolSkillEntry(name: "plan", description: "")])
                 XCTAssertTrue(manifest.files.isEmpty)
                 XCTAssertNil(manifest.error)
+            } else if vec.id == "pos_r4_81_session_stream_waiting_input_pending_question" {
+                guard case .sessionStream(let stream) = decoded.event else {
+                    XCTFail("Expected sessionStream on \(vec.id)")
+                    continue
+                }
+                XCTAssertEqual(stream.session?.status, "waiting_input")
+                let pq = try XCTUnwrap(stream.pendingQuestion)
+                XCTAssertEqual(pq.questionId, "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2")
+                XCTAssertEqual(pq.stepIndex, 2)
+                XCTAssertTrue(pq.allowFreeText)
+                XCTAssertEqual(pq.questions.count, 1)
+                let q0 = try XCTUnwrap(pq.questions.first)
+                XCTAssertEqual(q0.recommendedOption, 1)
+                XCTAssertFalse(q0.isMultiSelect)
+                XCTAssertEqual(q0.options.count, 3)
+                XCTAssertEqual(q0.options.first?.label, "Release optimized")
+                XCTAssertEqual(q0.options.first?.rawValue, "(Recommended) Release optimized")
+                XCTAssertEqual(q0.options.first?.isRecommended, true)
+            } else if vec.id == "pos_r4_86_session_question_ack_ok" {
+                guard case .sessionQuestionAck(let ack) = decoded.event else {
+                    XCTFail("Expected sessionQuestionAck on \(vec.id)")
+                    continue
+                }
+                XCTAssertTrue(ack.ok)
+                XCTAssertEqual(ack.questionId, "traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2")
+                XCTAssertFalse(ack.isAlreadyAnswered)
+            } else if vec.id == "pos_r4_87_session_question_ack_already_answered" {
+                guard case .sessionQuestionAck(let ack) = decoded.event else {
+                    XCTFail("Expected sessionQuestionAck on \(vec.id)")
+                    continue
+                }
+                XCTAssertFalse(ack.ok)
+                XCTAssertEqual(ack.code, "already_answered")
+                XCTAssertTrue(ack.isAlreadyAnswered)
             }
 
             // Verify outbound requests re-encode with ZERO extra keys
@@ -347,6 +387,10 @@ final class ProtocolGoldenVectorsTests: XCTestCase {
                     XCTAssertNotNil(p.error)
                 case .uploadAck(let p):
                     XCTAssertFalse(p.ok)
+                    XCTAssertNotNil(p.error)
+                case .sessionQuestionAck(let p):
+                    XCTAssertFalse(p.ok)
+                    XCTAssertEqual(p.code, neg.expectedDomainCode)
                     XCTAssertNotNil(p.error)
                 default:
                     XCTFail("Unhandled domain_rejection event on \(neg.id)")
@@ -475,6 +519,7 @@ final class ProtocolGoldenVectorsTests: XCTestCase {
         case .sessionOpen(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)
         case .sessionClose(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)
         case .symbolManifestGet(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)
+        case .sessionQuestionAnswer(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)
         case .modelListGet(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)
         case .sessionModelSet(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)
         case .chatSend(let p): return try ProtocolFrameDispatcher.encodeFrame(type: type, payload: p, reqId: reqId, ts: ts)

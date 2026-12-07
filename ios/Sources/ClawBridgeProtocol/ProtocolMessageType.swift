@@ -15,8 +15,9 @@ public enum ProtocolChannelScope: String, Codable, Sendable, Equatable {
 }
 
 /// Exhaustive enumeration of all Protocol v1 wire `type` identifiers.
-/// Covers all 36 numbered groups + #28c/#28d `symbol.manifest.get`/`symbol.manifest.data` + #37 `approval.pending`
-/// companion frame + generic `ack` / `protocol.error` (53 wire types total).
+/// Covers all 36 numbered groups + #28c/#28d `symbol.manifest.get`/`symbol.manifest.data` + #28e/#28f
+/// `session.question.answer`/`session.question.ack` + #37 `approval.pending` companion frame + generic
+/// `ack` / `protocol.error` (55 wire types total).
 public enum ProtocolMessageType: String, Codable, Sendable, Equatable, Hashable, CaseIterable {
     // MARK: - 3.1 Connection, Auth, Pairing & Presence (#1–#15)
     case hello = "hello"                               // #1  Phone -> Relay (WAN)
@@ -52,6 +53,8 @@ public enum ProtocolMessageType: String, Codable, Sendable, Equatable, Hashable,
     case projectCreateAck = "project.create.ack"       // #28b Bridge -> Phone
     case symbolManifestGet = "symbol.manifest.get"     // #28c Phone -> Bridge
     case symbolManifestData = "symbol.manifest.data"   // #28d Bridge -> Phone
+    case sessionQuestionAnswer = "session.question.answer" // #28e Phone -> Bridge
+    case sessionQuestionAck = "session.question.ack"   // #28f Bridge -> Phone
 
     // MARK: - 3.3 Workspace, Quota, Metrics, Artifacts, Uploads & Approvals (#29–#37 + Generic)
     case projectsConfigGet = "projects.config.get"     // #29a Phone -> Bridge
@@ -83,7 +86,7 @@ public enum ProtocolMessageType: String, Codable, Sendable, Equatable, Hashable,
         case .hello, .auth, .pairRequest, .pairUnpair, .clientMode, .ping,
              .sessionListGet, .sessionOpen, .sessionClose, .modelListGet,
              .sessionModelSet, .chatSend, .quickCommand, .projectCreate,
-             .symbolManifestGet, .projectsConfigGet, .projectsConfigSet,
+             .symbolManifestGet, .sessionQuestionAnswer, .projectsConfigGet, .projectsConfigSet,
              .quotaGet, .metricsGet, .artifactGet, .fileDownload,
              .uploadChunk, .uploadComplete, .approvalListGet, .approvalRespond:
             return .phoneToServer
@@ -92,7 +95,7 @@ public enum ProtocolMessageType: String, Codable, Sendable, Equatable, Hashable,
         case .helloAck, .helloError, .authAck, .authError, .pairResult, .pairUnpaired,
              .presence, .desktopOffline, .pong, .sessionList, .sessionStream,
              .modelList, .sessionModelAck, .chatAck, .projectCreateAck,
-             .symbolManifestData, .projectsConfigData, .quotaData, .metricsData,
+             .symbolManifestData, .sessionQuestionAck, .projectsConfigData, .quotaData, .metricsData,
              .artifactData, .artifactChunk, .uploadAck, .eventNotify,
              .approvalList, .approvalAck, .approvalPending, .ack:
             return .serverToPhone
@@ -129,7 +132,7 @@ public enum ProtocolMessageType: String, Codable, Sendable, Equatable, Hashable,
     public var isNonReplayableMutation: Bool {
         switch self {
         case .approvalRespond, .chatSend, .quickCommand, .projectCreate,
-             .uploadChunk, .uploadComplete, .projectsConfigSet, .sessionModelSet,
+             .sessionQuestionAnswer, .uploadChunk, .uploadComplete, .projectsConfigSet, .sessionModelSet,
              .pairRequest, .pairUnpair:
             return true
         default:

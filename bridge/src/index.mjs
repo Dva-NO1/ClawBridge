@@ -45,6 +45,7 @@ import {
   syncAntigravityLastSelectedModel,
   resolveValidAntigravityModel,
   createAntigravityProjectSession,
+  answerAntigravityQuestion,
 } from './antigravity-executor.mjs';
 import { startLocalControlServer } from './local-ipc.mjs';
 import { buildSymbolManifest } from './symbol-manifest.mjs';
@@ -279,8 +280,11 @@ export function attachBusinessProtocolRouter({
   metricsService,
   notificationEngine,
   sendAntigravityMessageFn = sendAntigravityMessage,
+  answerAntigravityQuestionFn = answerAntigravityQuestion,
 }) {
   const relay = transport;
+  // Synchronous multi-phone idempotency map: questionId -> { state: 'in_flight' | 'answered', phoneId, ts }
+  const settledQuestions = new Map();
 
   const replyToPhone = (phoneId, type, payload, reqId = crypto.randomUUID()) => {
     const pid = typeof phoneId === 'string' ? phoneId.trim() : '';
@@ -444,6 +448,43 @@ export function attachBusinessProtocolRouter({
           : raw;
       replyToPhone(promotedSub.phoneId, 'session.stream', { ok: true, mode: 'snapshot', ...annotated });
     } catch { /* ignore */ }
+  };
+
+  const broadcastUpdatedSessionStream = (sessionId, source, fallbackPhoneId = '') => {
+    if (typeof sessionService.getSessionDetail !== 'function') return;
+    const rawDetail = sessionService.getSessionDetail(sessionId, source);
+    const nextSig =
+      typeof sessionService._computeDetailSignature === 'function'
+        ? sessionService._computeDetailSignature(rawDetail)
+        : '';
+    const subs =
+      typeof sessionService.getSubscribersForSession === 'function'
+        ? sessionService.getSubscribersForSession(sessionId, source)
+        : [];
+    if (subs.length > 0) {
+      for (const sub of subs) {
+        if (nextSig) sub.lastSig = nextSig;
+        const annotated =
+          typeof sessionService._attachWriteLockMetadata === 'function'
+            ? sessionService._attachWriteLockMetadata(rawDetail, sessionId, source, sub.phoneId)
+            : rawDetail;
+        replyToPhone(sub.phoneId === '__default__' ? fallbackPhoneId : sub.phoneId, 'session.stream', {
+          ok: true,
+          mode: 'snapshot',
+          ...annotated,
+        });
+      }
+    } else {
+      const annotated =
+        typeof sessionService._attachWriteLockMetadata === 'function'
+          ? sessionService._attachWriteLockMetadata(rawDetail, sessionId, source, fallbackPhoneId || '__default__')
+          : rawDetail;
+      broadcastToPhones('session.stream', {
+        ok: true,
+        mode: 'snapshot',
+        ...annotated,
+      });
+    }
   };
 
   relay.on('paired', (info) => {
@@ -630,7 +671,10 @@ export function attachBusinessProtocolRouter({
               ? sessionService.getSubscriptionForPhone(senderPhoneId || '__default__')
               : sessionService.subscription;
           if (source === 'antigravity') {
-            await fetchAntigravityModelCatalog().catch(() => {});
+            await Promise.all([
+              fetchAntigravityModelCatalog().catch(() => {}),
+              sessionService._refreshPendingQuestions?.().catch?.(() => {}),
+            ]);
           } else {
             await codexClient.getModelCatalog().catch(() => {});
           }
@@ -942,6 +986,179 @@ export function attachBusinessProtocolRouter({
         }
         case 'approval.respond': {
           await notificationEngine.handleApprovalRespond(payload || {}, reqId, senderPhoneId || null);
+          break;
+        }
+        case 'session.question.answer': {
+          const sessionId = String(payload?.sessionId || '').trim();
+          const source = String(payload?.source || 'antigravity').trim();
+          const cachedPending = sessionService.pendingQuestions?.get?.(sessionId) || null;
+          const questionId = String(payload?.questionId || cachedPending?.questionId || '').trim();
+          const questionIndex = Number(payload?.questionIndex ?? 0);
+          const optionIndex = payload?.optionIndex;
+          const optionIndices = Array.isArray(payload?.optionIndices) ? payload.optionIndices : undefined;
+          const selectedOptionIds = Array.isArray(payload?.selectedOptionIds)
+            ? payload.selectedOptionIds
+            : undefined;
+          const text =
+            payload?.text !== undefined
+              ? String(payload.text)
+              : payload?.freeText !== undefined
+              ? String(payload.freeText)
+              : payload?.writeInResponse !== undefined
+              ? String(payload.writeInResponse)
+              : undefined;
+          const answers = Array.isArray(payload?.answers) ? payload.answers : undefined;
+
+          if (!sessionId) {
+            replyToPhone(
+              senderPhoneId,
+              'session.question.ack',
+              {
+                ok: false,
+                sessionId: '',
+                source,
+                questionId,
+                code: 'invalid_args',
+                error: '缺少会话 ID',
+              },
+              reqId
+            );
+            return;
+          }
+
+          // Synchronous multi-phone idempotency check by questionId BEFORE any await
+          if (questionId && settledQuestions.has(questionId)) {
+            logger.info(
+              'QuestionAnswer',
+              `Ignored duplicate answer for settled questionId=${questionId} (from=${senderPhoneId || 'default'})`
+            );
+            replyToPhone(
+              senderPhoneId,
+              'session.question.ack',
+              {
+                ok: false,
+                sessionId,
+                source,
+                questionId,
+                code: 'already_answered',
+                error: '该问题已被其他设备回答',
+              },
+              reqId
+            );
+            return;
+          }
+
+          if (questionId) {
+            settledQuestions.set(questionId, {
+              state: 'in_flight',
+              phoneId: senderPhoneId,
+              ts: Date.now(),
+            });
+            if (settledQuestions.size > 500) {
+              const oldestKey = settledQuestions.keys().next().value;
+              if (oldestKey) settledQuestions.delete(oldestKey);
+            }
+          }
+
+          await enqueueSessionWrite(source, sessionId, async () => {
+            try {
+              const res = await answerAntigravityQuestionFn(sessionId, {
+                questionId,
+                questionIndex,
+                optionIndex,
+                optionIndices,
+                selectedOptionIds,
+                text,
+                answers,
+              });
+
+              if (!res?.ok) {
+                const errCode = res?.code || 'answer_failed';
+                if (errCode !== 'no_pending_question' && errCode !== 'already_answered' && questionId) {
+                  settledQuestions.delete(questionId);
+                }
+                if (errCode === 'no_pending_question') {
+                  if (typeof sessionService.clearPendingQuestion === 'function') {
+                    sessionService.clearPendingQuestion(sessionId);
+                  } else {
+                    sessionService.pendingQuestions?.delete?.(sessionId);
+                  }
+                  const prevFp = sessionService.lastListFingerprint;
+                  sessionService._pollSessionListChanges?.();
+                  if (!relay.peerOnline || sessionService.lastListFingerprint === prevFp) {
+                    broadcastToPhones('session.list', sessionService.listSessions());
+                  }
+                  broadcastUpdatedSessionStream(sessionId, source, senderPhoneId);
+                }
+                replyToPhone(
+                  senderPhoneId,
+                  'session.question.ack',
+                  {
+                    ok: false,
+                    sessionId,
+                    source,
+                    questionId,
+                    code: errCode,
+                    error: res?.error || '回答提交失败',
+                  },
+                  reqId
+                );
+                return;
+              }
+
+              const resolvedQuestionId = String(res.questionId || questionId || '').trim();
+              if (resolvedQuestionId) {
+                settledQuestions.set(resolvedQuestionId, {
+                  state: 'answered',
+                  phoneId: senderPhoneId,
+                  ts: Date.now(),
+                });
+              }
+
+              if (typeof sessionService.clearPendingQuestion === 'function') {
+                sessionService.clearPendingQuestion(sessionId);
+              } else {
+                sessionService.pendingQuestions?.delete?.(sessionId);
+              }
+
+              replyToPhone(
+                senderPhoneId,
+                'session.question.ack',
+                {
+                  ok: true,
+                  sessionId,
+                  source,
+                  questionId: resolvedQuestionId,
+                },
+                reqId
+              );
+
+              const prevFp = sessionService.lastListFingerprint;
+              sessionService._pollSessionListChanges?.();
+              if (!relay.peerOnline || sessionService.lastListFingerprint === prevFp) {
+                broadcastToPhones('session.list', sessionService.listSessions());
+              }
+              broadcastUpdatedSessionStream(sessionId, source, senderPhoneId);
+            } catch (ansErr) {
+              if (questionId) {
+                settledQuestions.delete(questionId);
+              }
+              logger.error('QuestionAnswer', `Error answering ${source}:${sessionId}: ${ansErr.message}`);
+              replyToPhone(
+                senderPhoneId,
+                'session.question.ack',
+                {
+                  ok: false,
+                  sessionId,
+                  source,
+                  questionId,
+                  code: ansErr?.code || 'answer_failed',
+                  error: ansErr?.message || '回答提交失败',
+                },
+                reqId
+              );
+            }
+          });
           break;
         }
         case 'quota.get': {

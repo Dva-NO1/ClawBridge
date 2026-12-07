@@ -28,6 +28,8 @@
 | **Agent 版独立配对签发** | `agent/scripts/provision-pair.mjs` | Node.js >= 20 | 仅执行中继配对与双令牌生成，不修改系统计划任务 |
 | **iOS 跨端协议与静态安全审计** | `ios/Verification/ProtoAudit/run-proto-audit.mjs` + `ios/Verification/E2EHarness/audit-ios-sources.mjs` | Node.js >= 22.5 + Python 3.10+ | 纯只读隔离审计（自动将临时 `APPDATA` 重定向至 `os.tmpdir()`，零改动本机 `%APPDATA%\clawbridge` 生产配置） |
 | **iOS 未签名 Release IPA 打包** | `ios/scripts/build-unsigned-ipa.sh` | macOS (`Xcode 15.2+` + `xcodegen`) | 幂等清理临时 DerivedData、重新生成 `ClawBridge.xcodeproj`、校验 4 份 Plist/Entitlements 与 `arm64` 架构并输出 `.ipa` 及 `.sha256` |
+| **桌面桥离线全链路回归自测** | `bridge/src/selftest-{loopback,symbol-manifest,question,slash-commands}.mjs` | Node.js >= 22.5 | 纯进程内临时端口与隔离目录自测（验证双模传输、符号清单、`ask_question` 无头问答与结构化 `/swarm`/`/goal` 作用域，零触碰正式 `%APPDATA%\clawbridge`） |
+| **Agent 版离线轻量 Mock 自测** | `agent/scripts/selftest-mock.mjs` (`npm --prefix agent run selftest:mock`) | Node.js >= 22.5 | 进程内 Mock Relay + Mock Hub + SQLite 全套 Suites `(a)`–`(h)` 回归校验，零外网与桌面 UI 依赖 |
 
 ---
 
@@ -169,14 +171,17 @@ Test-Path "C:\ClawBridge\bridge\ClawBridgeDesktop.exe"
 Start-Sleep -Seconds 3
 node --no-warnings "C:\ClawBridge\bridge\src\index.mjs" --show-pair-code
 
-# 判据 3：执行进程内双模式安全回环自测（使用独立测试端口 28790~28792，不干扰正式进程）
+# 判据 3：执行进程内双模式安全回环自测、符号清单自测、结构化斜杠命令自测与 ask_question 交互桥接自测（使用独立测试端口，不干扰正式进程）
 node --no-warnings "C:\ClawBridge\bridge\src\selftest-loopback.mjs"
+node --no-warnings "C:\ClawBridge\bridge\src\selftest-symbol-manifest.mjs"
+node --no-warnings "C:\ClawBridge\bridge\src\selftest-slash-commands.mjs"
+node --no-warnings "C:\ClawBridge\bridge\src\selftest-question.mjs"
 ```
 
 - **成功标志**：
   1. `Test-Path` 返回 `True`；
   2. `--show-pair-code` 输出 `=== ClawBridge Runtime Status ===`（若配置了真实外网中继，`connected: true` 且 `authenticated: true`；同时输出 `WAN Relay Pairing Info` 与 `LAN Direct Pairing Info` 的 6 位数字 `code`）；
-  3. `selftest-loopback.mjs` 末尾打印 `ALL 8 P2 DUAL-MODE LOOPBACK & SECURITY CHECKS PASSED!` 且退出码为 `0`。
+  3. `selftest-loopback.mjs` 打印 `ALL 8 P2 DUAL-MODE LOOPBACK & SECURITY CHECKS PASSED!`、`selftest-symbol-manifest.mjs` 打印 `BRIDGE_SYMBOL_MANIFEST_SELFTEST_PASSED`、`selftest-slash-commands.mjs` 打印 `BRIDGE_SLASH_COMMANDS_SELFTEST_PASSED` 且 `selftest-question.mjs` 打印 `ALL 7 ANTIGRAVITY QUESTION BRIDGE SELF-TEST CHECKS PASSED`，退出码均为 `0`。
 
 ### 2.4 失败时的排查路径
 
@@ -193,6 +198,12 @@ node --no-warnings "C:\ClawBridge\bridge\src\selftest-loopback.mjs"
    - 检查端口监听：`Get-NetTCPConnection -LocalPort 18791 -State Listen`；
    - 若无管理员权限未能自动加防火墙规则，提示用户以管理员身份执行：
      `New-NetFirewallRule -DisplayName "ClawBridge LAN Direct" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 18791; New-NetFirewallRule -DisplayName "ClawBridge LAN Discovery" -Direction Inbound -Action Allow -Protocol UDP -LocalPort 18792`。
+4. **手机发送 `/swarm`、`/goal` 未触发原生作用域或报 `unsupported_slash_command`**：
+   - 运行 `node --no-warnings "C:\ClawBridge\bridge\src\selftest-slash-commands.mjs"` 验证结构化作用域模块完好，并确认已重启 `ClawBridge` 计划任务加载新代码；
+   - 核对消息是否遵守**严格行首空白分隔前缀规则**（句中 `/swarm` 按设计保持普通文本），且未使用 `/usage`、`/mcp`、`/skills`、`/feedback`、`/btw`、`/help` 等桌面/TUI 本地专属命令。
+5. **远端触发 `ask_question` 时手机未收到 `waiting_input` / `PendingQuestionCard` 或报 `already_answered`**：
+   - 运行 `node --no-warnings "C:\ClawBridge\bridge\src\selftest-question.mjs"` 确认 `GetAllCascadeTrajectories` 与 `HandleCascadeUserInteraction` 桥接自测 7/7 通过，并确认本机 `%USERPROFILE%\.gemini\antigravity\daemon\hub_*.json` 存在有效运行中 Hub；
+   - 若 `session.question.ack` 返回 `already_answered`，说明多设备在线场景下另一端已率先完成回答，直接拉取最新 `session.open` 快照同步即可。
 
 ---
 
@@ -251,7 +262,7 @@ node .\cli\clawbridge-agent.mjs status --trust-self-signed --pretty
 - **成功标志**：
   1. `selftest:mock` 输出 `MOCK_SELFTEST_PASSED`；
   2. 计划任务状态为 `Running`，`service.log` 包含 `Authenticated and online on Relay` 且 `"paired":true`；
-  3. `status` 命令退出码为 `0`，输出 JSON 中 `"ok": true`、`"hostOnline": true`、`"antigravity": { "running": true, "loggedIn": true }`。
+  3. `status` 命令退出码为 `0`，输出 JSON 中 `"ok": true`、`"hostOnline": true`、`"autoAnswerRecommendedMinutes": 0`、`"antigravity": { "running": true, "loggedIn": true }`。
 
 ---
 
@@ -305,17 +316,22 @@ CLAWBRIDGE_AGENT_TRUST_SELF_SIGNED=1 node ./scripts/selftest-e2e.mjs --external
 
 - **成功标志**：末尾输出 `EXTERNAL_E2E_SELFTEST_PASSED` 且进程退出码为 `0`。
 
+> **外部 AI Agent 运行期处理结构化斜杠命令、`task message` 追问与 `waiting_input`（`ask_question`）指引**：
+> - **原生 `/swarm`、`/goal`、`$skill` 与 `@path`**：在 `task send` 或 `task message` 的消息**行首空白分隔前缀**中写入 `/swarm`、`/goal`、系统 `/` 命令或 `$skill名`（以及正文任意非反引号处写入工作区真实存在的 `@相对路径`），Host 会通过结构化 `SendUserCascadeMessage` 原生激活蜂群与 `goal_stop` 钩子，并在 `task status` / `task output` 中暴露 `activatedCommands`、`swarmState` 与 `goalState`（句中提及 `/swarm` 绝不误触发；`/usage`、`/mcp`、`/skills`、`/feedback`、`/btw`、`/help` 仅限桌面本地界面/TUI，远程调用立即返回 `UNSUPPORTED_SLASH_COMMAND` 退出码 `2`）。
+> - **向已有任务原会话续发消息（`task message`）**：运行 `node ./cli/clawbridge-agent.mjs task message --id <taskId> --prompt "<追问或行首/指令>"` 可直接复用原会话上下文继续派活（支持自动重激活已 `completed` 的任务）。
+> - **无头回答 `ask_question`（`waiting_input`）**：当轮询 `task status --id <taskId>`（或 `task output --id <taskId>`）返回 `"status": "waiting_input"` 时，`data.pendingQuestion` 会完整列出 `questionId`、`questions[]`、1-based `options[]`（含 `isRecommended` / `recommendedOption`）及 `allowFreeText`。直接调用 `node ./cli/clawbridge-agent.mjs task answer --id <taskId> --option <1..N>`（多选题如 `--option 1,3`，或自由文本 `--text "<自定义回答>"`）即可无头恢复任务继续执行（注意处于 `waiting_input` 时不可误调 `task message`，否则返回 `TASK_WAITING_INPUT` 退出码 `8`）；无人值守批处理亦可在 `task send` 时显式附加 `--auto-answer-minutes <分钟>`（默认 `0` 关闭）。
+
 #### 3.4 Agent 版失败排查路径（按 CLI 退出码精确分流）
 
 | CLI 退出码 | `error.code` | 根因定位与修复命令 |
 | :---: | :--- | :--- |
-| `2` | `MISSING_CONFIG` / `INVALID_ARGS` | 检查 `~/.clawbridge-agent/caller.json` 是否存在且含 `relayUrl` + `callerToken`。 |
+| `2` | `MISSING_CONFIG` / `INVALID_ARGS` / `UNSUPPORTED_SLASH_COMMAND` | 检查 `~/.clawbridge-agent/caller.json` 是否存在且含 `relayUrl` + `callerToken`、`task answer` 参数是否合法，以及行首是否误用了 `/usage`、`/mcp`、`/skills`、`/feedback`、`/btw`、`/help` 等仅限桌面本地的命令。 |
 | `3` | `AUTH_FAILED` | ① 检查是否误填了 `cbhost1_`（Host 令牌）；Caller 必须用 `cbag1_` 令牌。<br>② 在 Windows Host 执行 `install-agent-service.ps1 -RelayUrl ... -RotateTokens` 重新生成配对并同步新 `callerToken`。 |
 | `4` | `RELAY_CONNECT_FAILED` / `REQUEST_TIMEOUT` | ① 执行 `curl -fkS https://<中继地址>/healthz` 检查网络与防火墙。<br>② 自签 IP 中继确认两端均启用了 `trustSelfSigned`。<br>③ 轮询间隔保持 `>= 4s` 防触发 429 频控。 |
 | `5` | `HOST_OFFLINE` | Windows Host 未在线 → 在 Windows 运行 `Start-ScheduledTask -TaskName "ClawBridgeAgentHost"` 并查 `%APPDATA%\clawbridge-agent\logs\service.log`。 |
 | `6` | `ANTIGRAVITY_NOT_LOGGED_IN` / `ANTIGRAVITY_LAUNCH_TIMEOUT` | Windows 上的 Antigravity 未登录或卡在首次欢迎页 → 在 Windows 桌面打开 Antigravity 完成一次账号登录即可自动恢复。 |
-| `7` | `WORKSPACE_PATH_FORBIDDEN` / `PROJECT_BUSY` | 目标路径不在 `workspaceRootDir` 子目录内，或项目有未结束任务（先 `task cancel --id <activeTaskId>`）。 |
-| `8` | `ANTIGRAVITY_TASK_ERROR` / `ANTIGRAVITY_MODAL_BLOCKED` | 远端任务执行报错或停在交互确认弹窗 → 调用 `task output --id <id>` 查看已捕获的部分输出与错误详情。 |
+| `7` | `WORKSPACE_PATH_FORBIDDEN` / `PROJECT_BUSY` / `TASK_NOT_FOUND` | 目标路径不在 `workspaceRootDir` 子目录内、指定的任务 `--id` 不存在，或项目仍有未结束任务（含 `waiting_input`，需先回答或 `task cancel --id <activeTaskId>`）。 |
+| `8` | `TASK_ALREADY_FINISHED` / `TASK_NOT_WAITING_INPUT` / `TASK_WAITING_INPUT` / `ANTIGRAVITY_TASK_ERROR` / `ANTIGRAVITY_MODAL_BLOCKED` | ① 若为 `task answer` 报 `TASK_ALREADY_FINISHED` 或 `TASK_NOT_WAITING_INPUT`，说明任务已结束或原问题已被外部处理，重新调用 `task status` 同步最新状态即可；<br>② 若为 `task message` 报 `TASK_WAITING_INPUT`（或任务停在 `waiting_input`），必须先调用 `task answer --id <id> ...` 回答当前挂起问题；<br>③ 若触发系统级确认弹窗 `waiting_approval`（`ANTIGRAVITY_MODAL_BLOCKED`）或 `ANTIGRAVITY_TASK_ERROR`，调用 `task output --id <id>` 查看部分产出与报错详情。 |
 
 ---
 
@@ -343,7 +359,7 @@ echo "JAVA_HOME=${JAVA_HOME:-UNSET} ANDROID_HOME=${ANDROID_HOME:-UNSET}"
 
 ```bash
 curl -fL -o /tmp/clawbridge-latest.apk \
-  https://github.com/Dva-NO1/ClawBridge/releases/latest/download/ClawBridge-v2.2.2-android.apk
+  https://github.com/Dva-NO1/ClawBridge/releases/latest/download/ClawBridge-v2.3.7-android.apk
 adb install -r /tmp/clawbridge-latest.apk
 adb shell am start -n com.clawbridge.mobile/.MainActivity
 ```
@@ -492,7 +508,7 @@ unzip -t dist/ClawBridge-iOS-v2.3.5-unsigned.ipa
 ```
 
 - **成功标志**：
-  1. `run-proto-audit.mjs --module all` 退出码 `0`（53 种 Protocol v1 消息类型与 163 条黄金向量全部对齐）；
+  1. `run-proto-audit.mjs --module all` 退出码 `0`（55 种 Protocol v1 消息类型与 171 条黄金测试向量全部对齐，含 `session.question.answer` / `session.question.ack`）；
   2. `audit-ios-sources.mjs --ci` 退出码 `0`（`35/35` 静态安全、幂等性、v2.3.5 功能对齐与 Swift 括号词法平衡全部通过）；
   3. macOS 或 GitHub Actions `macos-15` 下 `xcodebuild test` 输出 `** TEST SUCCEEDED **`，`build-unsigned-ipa.sh` 输出 `SUCCESS: Unsigned iOS IPA packaged and verified!`，且 `shasum -a 256 -c` 输出 `OK`。
 
@@ -516,8 +532,8 @@ unzip -t dist/ClawBridge-iOS-v2.3.5-unsigned.ipa
 | 检查项 | 验收命令 | 期望结果 |
 | :--- | :--- | :--- |
 | **VPS 中继存活** | `curl -fkS https://<VPS_IP>:8443/healthz` | 返回 `{"ok":true,"service":"clawbridge-relay",...}` |
-| **Windows 手机桌面桥在线** | `Get-ScheduledTask -TaskName "ClawBridge"` + `node bridge/src/index.mjs --show-pair-code` | `State = Running`，输出有效 6 位配对码 |
-| **Windows Agent Host 在线** | `Get-ScheduledTask -TaskName "ClawBridgeAgentHost"` | `State = Running` |
+| **Windows 手机桌面桥在线与专项自测** | `Get-ScheduledTask -TaskName "ClawBridge"` + `node bridge/src/index.mjs --show-pair-code` + `node bridge/src/selftest-{loopback,symbol-manifest,slash-commands,question}.mjs` | `State = Running`，输出有效 6 位配对码，4 项桥端离线自测退出码均为 `0` |
+| **Windows Agent Host 在线与 Mock 自测** | `Get-ScheduledTask -TaskName "ClawBridgeAgentHost"` + `npm --prefix agent run selftest:mock` | `State = Running`，`selftest:mock` 输出 `MOCK_SELFTEST_PASSED` |
 | **外部 AI Agent 远程派活闭环** | `node agent/cli/clawbridge-agent.mjs status` | `exitCode = 0`，`"hostOnline": true`，`"loggedIn": true` |
 | **Android 手机客户端就绪** | `adb shell pm path com.clawbridge.mobile`（或已构建出 APK 产物） | 输出已安装包路径或 APK 文件路径 |
 | **iOS 手机客户端审计与打包就绪** | `PYTHONDONTWRITEBYTECODE=1 node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all` + `node ios/Verification/E2EHarness/audit-ios-sources.mjs --ci` | 退出码均为 `0`（`"ok": true`、`35/35` 通过），并产出或由 Actions 下载 `ClawBridge-iOS-v2.3.5-unsigned.ipa` |

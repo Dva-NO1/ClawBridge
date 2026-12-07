@@ -91,12 +91,14 @@ class SharedProtocolVectorsParityTest {
         assertTrue("Expected >= 160 shared golden vectors, found $total", total >= 160)
 
         val allTypes = doc["allMessageTypes"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty()
-        assertEquals(53, allTypes.size)
+        assertEquals(55, allTypes.size)
         assertTrue(allTypes.contains("approval.pending"))
         assertTrue(allTypes.contains("desktop_offline"))
         assertTrue(allTypes.contains("artifact.chunk"))
         assertTrue(allTypes.contains("symbol.manifest.get"))
         assertTrue(allTypes.contains("symbol.manifest.data"))
+        assertTrue(allTypes.contains("session.question.answer"))
+        assertTrue(allTypes.contains("session.question.ack"))
     }
 
     @Test
@@ -109,6 +111,9 @@ class SharedProtocolVectorsParityTest {
         var verifiedMarkdownTorture = false
         var verifiedDshNegativeBalance = false
         var verifiedSymbolManifestVectors = 0
+        var verifiedPendingQuestionSnapshot = false
+        var verifiedQuestionAnswerVectors = 0
+        var verifiedQuestionAckVectors = 0
 
         for (item in positives) {
             val vObj = item.jsonObject
@@ -246,12 +251,63 @@ class SharedProtocolVectorsParityTest {
                 }
                 verifiedSymbolManifestVectors++
             }
+
+            // Antigravity interactive ask_question golden vectors parity
+            if (id == "pos_r4_81_session_stream_waiting_input_pending_question") {
+                val sess = payload["session"]?.jsonObject ?: error("Missing session on $id")
+                assertEquals("waiting_input", sess["status"]?.jsonPrimitive?.contentOrNull)
+                val pq = payload["pendingQuestion"]?.jsonObject ?: error("Missing pendingQuestion on $id")
+                assertEquals("traj_6126f2d5-638e-4d9e-a12a-7446ef67a875_step_2", pq["questionId"]?.jsonPrimitive?.contentOrNull)
+                assertEquals(2, pq["stepIndex"]?.jsonPrimitive?.intOrNull)
+                assertEquals(true, pq["allowFreeText"]?.jsonPrimitive?.booleanOrNull)
+                val qArr = pq["questions"]?.jsonArray ?: error("Missing questions on $id")
+                assertEquals(1, qArr.size)
+                val q0 = qArr.first().jsonObject
+                assertEquals(1, q0["recommendedOption"]?.jsonPrimitive?.intOrNull)
+                val opt0 = q0["options"]?.jsonArray?.first()?.jsonObject ?: error("Missing options[0] on $id")
+                assertEquals("Release optimized", opt0["label"]?.jsonPrimitive?.contentOrNull)
+                assertEquals("(Recommended) Release optimized", opt0["rawValue"]?.jsonPrimitive?.contentOrNull)
+                assertEquals(true, opt0["isRecommended"]?.jsonPrimitive?.booleanOrNull)
+                verifiedPendingQuestionSnapshot = true
+            }
+
+            if (type == "session.question.answer") {
+                assertTrue("Missing sessionId on $id", !payload["sessionId"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
+                assertTrue("Missing source on $id", !payload["source"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
+                assertTrue("Missing questionId on $id", !payload["questionId"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
+                when (id) {
+                    "pos_r4_83_session_question_answer_option_mode" -> {
+                        assertEquals(1, payload["optionIndex"]?.jsonPrimitive?.intOrNull)
+                        assertEquals(listOf(1), payload["optionIndices"]?.jsonArray?.map { it.jsonPrimitive.intOrNull })
+                    }
+                    "pos_r4_84_session_question_answer_free_text_mode" -> {
+                        assertEquals("Custom profile: RelWithDebInfo + LTO", payload["text"]?.jsonPrimitive?.contentOrNull)
+                    }
+                    "pos_r4_85_session_question_answer_multi_question_answers" -> {
+                        assertEquals(2, payload["answers"]?.jsonArray?.size)
+                    }
+                }
+                verifiedQuestionAnswerVectors++
+            }
+
+            if (type == "session.question.ack") {
+                val ok = payload["ok"]?.jsonPrimitive?.booleanOrNull
+                assertNotNull("Missing boolean ok on $id", ok)
+                if (id == "pos_r4_87_session_question_ack_already_answered") {
+                    assertEquals(false, ok)
+                    assertEquals("already_answered", payload["code"]?.jsonPrimitive?.contentOrNull)
+                }
+                verifiedQuestionAckVectors++
+            }
         }
 
-        assertEquals("All 53 wire types must be covered", 53, coveredTypes.size)
+        assertEquals("All 55 wire types must be covered", 55, coveredTypes.size)
         assertTrue("Markdown/Emoji/LongThinking vector was not executed", verifiedMarkdownTorture)
         assertTrue("DSH negative balance vector was not executed", verifiedDshNegativeBalance)
         assertEquals("All 4 symbol.manifest.data golden vectors must be executed", 4, verifiedSymbolManifestVectors)
+        assertTrue("session.stream pendingQuestion golden vector was not executed", verifiedPendingQuestionSnapshot)
+        assertEquals("All 3 session.question.answer golden vectors must be executed", 3, verifiedQuestionAnswerVectors)
+        assertEquals("All 2 session.question.ack golden vectors must be executed", 2, verifiedQuestionAckVectors)
     }
 
     @Test
@@ -294,6 +350,10 @@ class SharedProtocolVectorsParityTest {
                     if (nObj["expectedPinRequired"]?.jsonPrimitive?.booleanOrNull == true) {
                         assertFalse(payload["ok"]?.jsonPrimitive?.booleanOrNull ?: true)
                         assertEquals("pin_required", payload["code"]?.jsonPrimitive?.contentOrNull)
+                    }
+                    if (id == "neg_r4_25_session_question_ack_already_answered") {
+                        assertFalse(payload["ok"]?.jsonPrimitive?.booleanOrNull ?: true)
+                        assertEquals("already_answered", payload["code"]?.jsonPrimitive?.contentOrNull)
                     }
                 }
             }

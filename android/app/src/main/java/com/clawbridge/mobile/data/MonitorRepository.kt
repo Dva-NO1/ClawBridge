@@ -10,6 +10,8 @@ import android.provider.OpenableColumns
 import android.util.Base64
 import com.clawbridge.mobile.net.ConnectionTransport
 import com.clawbridge.mobile.net.RelayFrame
+import com.clawbridge.mobile.ui.normalizePromptForOptimisticMatch
+import com.clawbridge.mobile.ui.parseStructuredMessageTokens
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,6 +86,12 @@ class MonitorRepository(
 
     private val feedbackSeq = AtomicLong(1L)
     private fun nextSeq(): Long = feedbackSeq.incrementAndGet()
+    private val sendEnvelopeLock = Any()
+
+    private fun sendEnvelopeSafe(type: String, payload: JsonObject): Boolean =
+        synchronized(sendEnvelopeLock) {
+            socketClient.sendEnvelope(type, payload)
+        }
 
     private data class PendingModelSwitch(
         val sessionId: String,
@@ -95,6 +103,8 @@ class MonitorRepository(
 
     @Volatile
     private var pendingModelSwitch: PendingModelSwitch? = null
+
+    private val recentlyAnsweredQuestionIds = ConcurrentHashMap<String, Long>()
 
     // Two-layer LRU + disk cache for instant session open while live snapshot syncs
     private val detailCache = SessionDetailCache(appContext, maxEntries = 20)
@@ -146,36 +156,48 @@ class MonitorRepository(
             .onEach { frame -> handleFrame(frame) }
             .launchIn(scope)
 
-        // Automatically request quota & session list whenever desktop comes online
+        val initiallyOnline = socketClient.uiState.value.let { it.paired && it.desktopOnline }
+        @Suppress("VARIABLE_WITH_REDUNDANT_INITIALIZER")
+        var prevOnline = initiallyOnline
+        if (initiallyOnline) {
+            dispatchOnlineSync()
+        }
+
+        // Automatically request quota & session list whenever desktop transitions online
         socketClient.uiState
             .map { it.paired && it.desktopOnline }
             .distinctUntilChanged()
             .onEach { online ->
-                if (online) {
-                    refreshQuota(force = false)
-                    refreshSessions()
-                    refreshModels(force = false)
-                    refreshApprovals()
-                    requestProjectsConfig()
-                    // Re-subscribe open session & fetch latest metrics snapshot if user is viewing one
-                    _activeDetail.value?.session?.let { open ->
-                        socketClient.sendEnvelope(
-                            "session.open",
-                            buildJsonObject {
-                                put("sessionId", JsonPrimitive(open.id))
-                                put("source", JsonPrimitive(open.source))
-                            }
-                        )
-                        requestMetricsSnapshot(open.id, open.source)
-                        requestSymbolManifest(open.id, open.source, open.workspacePath)
-                    }
+                if (online && !prevOnline) {
+                    dispatchOnlineSync()
                 }
+                prevOnline = online
             }
             .launchIn(scope)
     }
 
+    private fun dispatchOnlineSync() {
+        refreshQuota(force = false)
+        refreshSessions()
+        refreshModels(force = false)
+        refreshApprovals()
+        requestProjectsConfig()
+        // Re-subscribe open session & fetch latest metrics snapshot if user is viewing one
+        _activeDetail.value?.session?.let { open ->
+            sendEnvelopeSafe(
+                "session.open",
+                buildJsonObject {
+                    put("sessionId", JsonPrimitive(open.id))
+                    put("source", JsonPrimitive(open.source))
+                }
+            )
+            requestMetricsSnapshot(open.id, open.source)
+            requestSymbolManifest(open.id, open.source, open.workspacePath)
+        }
+    }
+
     fun refreshQuota(force: Boolean = true) {
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "quota.get",
             buildJsonObject {
                 put("force", JsonPrimitive(force))
@@ -184,15 +206,15 @@ class MonitorRepository(
     }
 
     fun refreshSessions() {
-        socketClient.sendEnvelope("session.list.get", buildJsonObject { })
+        sendEnvelopeSafe("session.list.get", buildJsonObject { })
     }
 
     fun refreshApprovals() {
-        socketClient.sendEnvelope("approval.list.get", buildJsonObject { })
+        sendEnvelopeSafe("approval.list.get", buildJsonObject { })
     }
 
     fun refreshModels(force: Boolean = false) {
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "model.list.get",
             buildJsonObject {
                 put("force", JsonPrimitive(force))
@@ -235,7 +257,7 @@ class MonitorRepository(
             }
         }
 
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "session.model.set",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -262,12 +284,12 @@ class MonitorRepository(
     }
 
     fun requestProjectsConfig() {
-        socketClient.sendEnvelope("projects.config.get", buildJsonObject { })
+        sendEnvelopeSafe("projects.config.get", buildJsonObject { })
     }
 
     fun updateProjectsRootDir(newDir: String, resetDefault: Boolean = false) {
         _workspaceConfig.update { it.copy(saving = true, feedbackMessage = null, isError = false) }
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "projects.config.set",
             buildJsonObject {
                 put("projectsRootDir", JsonPrimitive(newDir.trim()))
@@ -307,7 +329,7 @@ class MonitorRepository(
             return
         }
         _projectCreation.value = ProjectCreationState(creating = true, error = null, seq = nextSeq())
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "project.create",
             buildJsonObject {
                 put("projectName", JsonPrimitive(cleanName))
@@ -347,6 +369,13 @@ class MonitorRepository(
         if (sessionId.isBlank() || trimmed.isEmpty()) return
 
         // Optimistic user bubble in active session
+        val activeManifest = _activeSymbolManifest.value.takeIf {
+            it.sessionId.isBlank() || it.sessionId == sessionId
+        }
+        val optimisticCommands = parseStructuredMessageTokens(
+            text = trimmed,
+            manifest = activeManifest,
+        ).executableCommands
         _activeDetail.update { cur ->
             if (cur == null || cur.session.id != sessionId) cur
             else {
@@ -357,7 +386,8 @@ class MonitorRepository(
                     thinkingSummary = "",
                     toolSteps = emptyList(),
                     status = "done",
-                    ts = System.currentTimeMillis()
+                    ts = System.currentTimeMillis(),
+                    commands = optimisticCommands,
                 )
                 cur.copy(messages = cur.messages + optimistic)
             }
@@ -369,7 +399,7 @@ class MonitorRepository(
             ?.takeIf { it.isNotBlank() }
 
         _actionFeedback.value = ActionFeedbackState(sending = true)
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "chat.send",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -408,7 +438,7 @@ class MonitorRepository(
             ?.takeIf { it.isNotBlank() }
 
         _actionFeedback.value = ActionFeedbackState(sending = true)
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "quick.command",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -426,7 +456,7 @@ class MonitorRepository(
 
     fun respondApproval(approvalId: String, sessionId: String, decision: String, pinVerified: Boolean) {
         _actionFeedback.value = ActionFeedbackState(sending = true)
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "approval.respond",
             buildJsonObject {
                 put("approvalId", JsonPrimitive(approvalId))
@@ -440,9 +470,81 @@ class MonitorRepository(
         }
     }
 
+    fun answerSessionQuestion(
+        sessionId: String,
+        source: String,
+        questionId: String,
+        questionIndex: Int = 0,
+        optionIndices: List<Int> = emptyList(),
+        freeText: String = "",
+        answers: List<QuestionAnswerItemUi> = emptyList(),
+    ) {
+        if (sessionId.isBlank() || questionId.isBlank()) return
+        val trimmedText = freeText.trim()
+        val cleanOptions = optionIndices.filter { it >= 1 }.distinct()
+        if (answers.isEmpty() && cleanOptions.isEmpty() && trimmedText.isEmpty()) return
+
+        _actionFeedback.value = ActionFeedbackState(sending = true)
+        val payload = buildJsonObject {
+            put("sessionId", JsonPrimitive(sessionId))
+            put("source", JsonPrimitive(source.ifBlank { "antigravity" }))
+            put("questionId", JsonPrimitive(questionId))
+            if (answers.isNotEmpty()) {
+                put("answers", buildJsonArray {
+                    answers.forEach { item ->
+                        add(buildJsonObject {
+                            put("questionIndex", JsonPrimitive(item.questionIndex))
+                            val itemOpts = item.optionIndices.filter { it >= 1 }.distinct()
+                            val itemText = item.freeText.trim()
+                            if (item.skipped) {
+                                put("skipped", JsonPrimitive(true))
+                            } else if (itemOpts.isNotEmpty()) {
+                                if (itemOpts.size == 1) {
+                                    put("optionIndex", JsonPrimitive(itemOpts.first()))
+                                }
+                                put("optionIndices", buildJsonArray {
+                                    itemOpts.forEach { add(JsonPrimitive(it)) }
+                                })
+                                if (itemText.isNotEmpty()) {
+                                    put("text", JsonPrimitive(itemText))
+                                }
+                            } else if (itemText.isNotEmpty()) {
+                                put("text", JsonPrimitive(itemText))
+                            }
+                        })
+                    }
+                })
+            } else {
+                put("questionIndex", JsonPrimitive(questionIndex))
+                if (cleanOptions.isNotEmpty()) {
+                    if (cleanOptions.size == 1) {
+                        put("optionIndex", JsonPrimitive(cleanOptions.first()))
+                    }
+                    put("optionIndices", buildJsonArray {
+                        cleanOptions.forEach { add(JsonPrimitive(it)) }
+                    })
+                    if (trimmedText.isNotEmpty()) {
+                        put("text", JsonPrimitive(trimmedText))
+                    }
+                } else {
+                    put("text", JsonPrimitive(trimmedText))
+                }
+            }
+        }
+        val sent = sendEnvelopeSafe("session.question.answer", payload)
+        if (!sent) {
+            _actionFeedback.value = ActionFeedbackState(
+                sending = false,
+                banner = "桌面未连接，回答未提交",
+                isError = true,
+                seq = nextSeq(),
+            )
+        }
+    }
+
     fun requestMetricsSnapshot(sessionId: String, source: String) {
         if (sessionId.isBlank()) return
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "metrics.get",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -452,7 +554,7 @@ class MonitorRepository(
     }
 
     fun requestSymbolManifest(sessionId: String, source: String, workspacePath: String = "") {
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "symbol.manifest.get",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -489,6 +591,7 @@ class MonitorRepository(
             _activeDetail.value = memCached.copy(
                 session = mergedSession,
                 availableModels = cachedModels.ifEmpty { memCached.availableModels },
+                pendingQuestion = if (mergedSession.status == "done") null else memCached.pendingQuestion,
                 loading = false,
                 syncing = true,
                 fromCache = true,
@@ -518,6 +621,7 @@ class MonitorRepository(
                             diskCached.copy(
                                 session = mergedSession,
                                 availableModels = cachedModels.ifEmpty { diskCached.availableModels },
+                                pendingQuestion = if (mergedSession.status == "done") null else diskCached.pendingQuestion,
                                 loading = false,
                                 syncing = true,
                                 fromCache = true,
@@ -528,7 +632,7 @@ class MonitorRepository(
             }
         }
 
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "session.open",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(summary.id))
@@ -562,7 +666,7 @@ class MonitorRepository(
         _activeDetail.value = null
         _activeMetrics.value = null
         _preview.value = null
-        socketClient.sendEnvelope("session.close", buildJsonObject { })
+        sendEnvelopeSafe("session.close", buildJsonObject { })
     }
 
     fun requestArtifactPreview(sessionId: String, item: ArtifactItemUi) {
@@ -575,7 +679,7 @@ class MonitorRepository(
             addLines = item.addLines,
             delLines = item.delLines,
         )
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "artifact.get",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -597,7 +701,7 @@ class MonitorRepository(
             savedMessage = null,
             error = null
         )
-        socketClient.sendEnvelope(
+        sendEnvelopeSafe(
             "artifact.get",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -627,7 +731,7 @@ class MonitorRepository(
             savedMessage = null,
             error = null
         )
-        val sent = socketClient.sendEnvelope(
+        val sent = sendEnvelopeSafe(
             "file.download",
             buildJsonObject {
                 put("sessionId", JsonPrimitive(sessionId))
@@ -715,7 +819,7 @@ class MonitorRepository(
                     val end = minOf(bytes.size, start + chunkBytes)
                     val slice = bytes.copyOfRange(start, end)
                     val b64 = Base64.encodeToString(slice, Base64.NO_WRAP)
-                    val sent = socketClient.sendEnvelope(
+                    val sent = sendEnvelopeSafe(
                         "upload.chunk",
                         buildJsonObject {
                             put("uploadId", JsonPrimitive(uploadId))
@@ -764,7 +868,7 @@ class MonitorRepository(
                     }
                 }
 
-                socketClient.sendEnvelope(
+                sendEnvelopeSafe(
                     "upload.complete",
                     buildJsonObject {
                         put("uploadId", JsonPrimitive(uploadId))
@@ -804,6 +908,7 @@ class MonitorRepository(
             "approval.list" -> handleApprovalList(frame.payload)
             "approval.pending" -> handleSingleApprovalPending(frame.payload)
             "approval.ack" -> handleApprovalAck(frame.payload)
+            "session.question.ack" -> handleSessionQuestionAck(frame.payload)
             "chat.ack" -> handleChatAck(frame.payload)
             "event.notify" -> {
                 if (frame.payload["category"]?.jsonPrimitive?.contentOrNull == "approval.pending") {
@@ -862,6 +967,77 @@ class MonitorRepository(
         } else {
             val msg = p["message"]?.jsonPrimitive?.contentOrNull ?: "审批操作未通过"
             _actionFeedback.value = ActionFeedbackState(sending = false, banner = msg, isError = true, seq = nextSeq())
+        }
+    }
+
+    private fun handleSessionQuestionAck(p: JsonObject) {
+        val ok = p["ok"]?.jsonPrimitive?.booleanOrNull ?: false
+        val sid = p["sessionId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val src = p["source"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val qid = p["questionId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+
+        if (ok) {
+            if (qid.isNotBlank()) {
+                recentlyAnsweredQuestionIds[qid] = System.currentTimeMillis() + 4_000L
+            }
+            _activeDetail.update { cur ->
+                if (cur == null || (sid.isNotBlank() && cur.session.id != sid)) {
+                    cur
+                } else if (qid.isNotBlank() && cur.pendingQuestion != null && cur.pendingQuestion.questionId != qid) {
+                    cur
+                } else {
+                    val nextStatus = if (cur.session.status == "waiting_input") "running" else cur.session.status
+                    val updated = cur.copy(
+                        session = cur.session.copy(status = nextStatus),
+                        pendingQuestion = null,
+                    )
+                    detailCache.put(updated)
+                    updated
+                }
+            }
+            if (sid.isNotBlank()) {
+                _sessions.update { list ->
+                    list.map { item ->
+                        if (item.id == sid && (src.isBlank() || item.source == src) && item.status == "waiting_input") {
+                            item.copy(status = "running")
+                        } else item
+                    }
+                }
+            }
+            _actionFeedback.value = ActionFeedbackState(
+                sending = false,
+                banner = "已提交回答，任务继续执行",
+                isError = false,
+                seq = nextSeq(),
+            )
+        } else {
+            val code = p["code"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val err = p["error"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                ?: p["message"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "该问题已被处理"
+            if (code == "already_answered" || code == "no_pending_question") {
+                if (qid.isNotBlank()) {
+                    recentlyAnsweredQuestionIds[qid] = System.currentTimeMillis() + 4_000L
+                }
+                _activeDetail.update { cur ->
+                    if (cur == null || (sid.isNotBlank() && cur.session.id != sid)) cur
+                    else if (qid.isBlank() || cur.pendingQuestion?.questionId == qid) {
+                        val nextStatus = if (cur.session.status == "waiting_input") "running" else cur.session.status
+                        val updated = cur.copy(
+                            session = cur.session.copy(status = nextStatus),
+                            pendingQuestion = null,
+                        )
+                        detailCache.put(updated)
+                        updated
+                    } else cur
+                }
+            }
+            _actionFeedback.value = ActionFeedbackState(
+                sending = false,
+                banner = err,
+                isError = true,
+                seq = nextSeq(),
+            )
         }
     }
 
@@ -1271,6 +1447,14 @@ class MonitorRepository(
         val steps = (o["toolSteps"] as? JsonArray)?.mapNotNull {
             it.jsonPrimitive.contentOrNull
         } ?: emptyList()
+        val commands = (o["commands"] as? JsonArray)?.mapNotNull { el ->
+            val raw = el.jsonPrimitive.contentOrNull?.trim().orEmpty()
+            when {
+                raw.isEmpty() -> null
+                raw.startsWith("/") || raw.startsWith("$") -> raw
+                else -> "/$raw"
+            }
+        } ?: emptyList()
         return ChatMessageUi(
             id = o["id"]?.jsonPrimitive?.contentOrNull ?: "",
             role = o["role"]?.jsonPrimitive?.contentOrNull ?: "agent",
@@ -1279,7 +1463,86 @@ class MonitorRepository(
             toolSteps = steps,
             status = o["status"]?.jsonPrimitive?.contentOrNull ?: "done",
             ts = o["ts"]?.jsonPrimitive?.longOrNull ?: 0L,
+            commands = commands,
         )
+    }
+
+    private fun matchesOptimisticUserMessage(
+        opt: ChatMessageUi,
+        remote: ChatMessageUi,
+        workspacePath: String,
+    ): Boolean {
+        val optTrim = opt.text.trim()
+        val remoteTrim = remote.text.trim()
+        if (optTrim == remoteTrim) return true
+        val optNorm = normalizePromptForOptimisticMatch(optTrim, workspacePath)
+        if (optNorm.isEmpty()) return false
+        val remoteNorm = normalizePromptForOptimisticMatch(remoteTrim, workspacePath)
+        if (optNorm == remoteNorm) return true
+        if (remote.commands.isNotEmpty()) {
+            val combinedRemote = (remote.commands.joinToString(" ") + " " + remoteTrim).trim()
+            if (optNorm == normalizePromptForOptimisticMatch(combinedRemote, workspacePath)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun parsePendingQuestion(
+        pqObj: JsonObject,
+        fallbackSessionId: String,
+        fallbackSource: String,
+    ): PendingQuestionUi? {
+        return runCatching {
+            val qid = pqObj["questionId"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (qid.isBlank()) return null
+            val pqAllowFree = pqObj["allowFreeText"]?.jsonPrimitive?.booleanOrNull ?: true
+            val questions = (pqObj["questions"] as? JsonArray)?.mapIndexedNotNull { qIdx, qEl ->
+                runCatching {
+                    val qo = qEl.jsonObject
+                    val qText = qo["question"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val recOpt = qo["recommendedOption"]?.jsonPrimitive?.intOrNull
+                    val opts = (qo["options"] as? JsonArray)?.mapIndexedNotNull { oIdx, oEl ->
+                        runCatching {
+                            val oo = oEl.jsonObject
+                            val optIdx = oo["index"]?.jsonPrimitive?.intOrNull ?: (oIdx + 1)
+                            val optLabel = oo["label"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                                ?: oo["title"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                            QuestionOptionUi(
+                                index = optIdx,
+                                id = oo["id"]?.jsonPrimitive?.contentOrNull ?: optIdx.toString(),
+                                label = optLabel,
+                                description = oo["description"]?.jsonPrimitive?.contentOrNull ?: "",
+                                rawValue = oo["rawValue"]?.jsonPrimitive?.contentOrNull
+                                    ?: oo["rawText"]?.jsonPrimitive?.contentOrNull
+                                    ?: optLabel,
+                                isRecommended = oo["isRecommended"]?.jsonPrimitive?.booleanOrNull ?: (recOpt == optIdx),
+                            )
+                        }.getOrNull()
+                    } ?: emptyList()
+                    QuestionItemUi(
+                        index = qo["index"]?.jsonPrimitive?.intOrNull
+                            ?: qo["questionIndex"]?.jsonPrimitive?.intOrNull
+                            ?: qIdx,
+                        question = qText,
+                        options = opts,
+                        isMultiSelect = qo["isMultiSelect"]?.jsonPrimitive?.booleanOrNull ?: false,
+                        allowFreeText = qo["allowFreeText"]?.jsonPrimitive?.booleanOrNull ?: pqAllowFree,
+                        recommendedOption = recOpt,
+                    )
+                }.getOrNull()
+            } ?: emptyList()
+            if (questions.isEmpty()) return null
+            PendingQuestionUi(
+                questionId = qid,
+                sessionId = pqObj["sessionId"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackSessionId } ?: fallbackSessionId,
+                source = pqObj["source"]?.jsonPrimitive?.contentOrNull?.ifBlank { fallbackSource } ?: fallbackSource,
+                stepIndex = pqObj["stepIndex"]?.jsonPrimitive?.intOrNull ?: 0,
+                allowFreeText = pqAllowFree,
+                questions = questions,
+                ts = pqObj["ts"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis(),
+            )
+        }.getOrNull()
     }
 
     private fun handleSessionStream(p: JsonObject) {
@@ -1300,8 +1563,13 @@ class MonitorRepository(
             } else {
                 withoutOldLive + liveMsg
             }
+            val nextLiveStatus = when {
+                cur.pendingQuestion != null || cur.session.status == "waiting_input" -> "waiting_input"
+                liveMsg.status == "streaming" -> "running"
+                else -> cur.session.status
+            }
             _activeDetail.value = cur.copy(
-                session = cur.session.copy(status = if (liveMsg.status == "streaming") "running" else cur.session.status),
+                session = cur.session.copy(status = nextLiveStatus),
                 messages = updatedMsgs,
                 loading = false,
                 syncing = false,
@@ -1348,12 +1616,13 @@ class MonitorRepository(
 
         // Preserve recent optimistic local user bubbles until the desktop transcript/zstd snapshot includes them
         val nowMs = System.currentTimeMillis()
+        val wsPath = parsedSession.workspacePath.ifBlank { cur.session.workspacePath }
         val unconfirmedOptimisticUsers = cur.messages.filter { opt ->
             opt.role == "user" &&
                 (opt.id.startsWith("local-") || opt.id.startsWith("quick-")) &&
                 (nowMs - opt.ts) < 45_000L &&
                 msgs.none { remote ->
-                    remote.role == "user" && remote.text.trim() == opt.text.trim()
+                    remote.role == "user" && matchesOptimisticUserMessage(opt, remote, wsPath)
                 }
         }
         val mergedMsgs = if (unconfirmedOptimisticUsers.isEmpty()) {
@@ -1413,6 +1682,40 @@ class MonitorRepository(
             modelsForSource(parsedSession.source)
         }
 
+        val rawPendingQuestion = (p["pendingQuestion"] as? JsonObject)?.let { pqObj ->
+            parsePendingQuestion(pqObj, parsedSession.id, parsedSession.source)
+        }
+        val pendingQuestion = rawPendingQuestion?.takeIf { pq ->
+            val exp = recentlyAnsweredQuestionIds[pq.questionId]
+            if (exp == null) {
+                true
+            } else if (System.currentTimeMillis() < exp) {
+                false
+            } else {
+                recentlyAnsweredQuestionIds.remove(pq.questionId)
+                true
+            }
+        }
+        parsedSession = when {
+            pendingQuestion != null && parsedSession.status != "waiting_input" ->
+                parsedSession.copy(status = "waiting_input")
+            pendingQuestion == null && parsedSession.status == "waiting_input" ->
+                parsedSession.copy(status = "running")
+            else -> parsedSession
+        }
+        _sessions.update { list ->
+            var changed = false
+            val mapped = list.map { item ->
+                if (item.id == parsedSession.id && item.source == parsedSession.source && item.status != parsedSession.status) {
+                    changed = true
+                    item.copy(status = parsedSession.status, updatedAt = maxOf(item.updatedAt, parsedSession.updatedAt))
+                } else {
+                    item
+                }
+            }
+            if (changed) mapped else list
+        }
+
         val freshDetail = SessionDetailState(
             session = parsedSession,
             cdpAvailable = cdpAvail,
@@ -1420,6 +1723,7 @@ class MonitorRepository(
             messages = mergedMsgs,
             subagents = subs,
             artifacts = arts,
+            pendingQuestion = pendingQuestion,
             loading = false,
             syncing = false,
             fromCache = false,

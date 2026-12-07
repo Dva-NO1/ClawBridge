@@ -25,6 +25,9 @@ import {
   getCachedAntigravityModels,
   getAntigravityStateDefaultModelId,
   resolveAntigravityTranscriptModel,
+  fetchAllAntigravityPendingQuestions,
+  invalidateAntigravityPendingQuestionsCache,
+  parseQuestionsArray,
 } from './antigravity-executor.mjs';
 import { getSessionModelChoice, loadCreatedProjectsMap } from './claw-config.mjs';
 
@@ -71,6 +74,9 @@ function isSensitiveHostPath(absPath) {
 }
 
 function getGeminiAntigravityDir() {
+  if (process.env.CLAWBRIDGE_TEST_ANTIGRAVITY_HOME) {
+    return path.resolve(process.env.CLAWBRIDGE_TEST_ANTIGRAVITY_HOME);
+  }
   const home = process.env.USERPROFILE || process.env.HOME || '.';
   return path.join(home, '.gemini', 'antigravity');
 }
@@ -103,6 +109,108 @@ function cleanUserPrompt(raw) {
     .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, '')
     .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, '')
     .trim();
+}
+
+export function extractUserInputCommands(rawContent, nextRawLine = '') {
+  if (!rawContent || typeof rawContent !== 'string') return [];
+  const commands = [];
+  const seen = new Set();
+  const pushCmd = (rawName) => {
+    const clean = String(rawName || '').trim();
+    if (!clean) return;
+    const token = clean.startsWith('/') ? clean : `/${clean}`;
+    const key = token.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      commands.push(token);
+    }
+  };
+
+  const metaRegex = /<ADDITIONAL_METADATA>([\s\S]*?)<\/ADDITIONAL_METADATA>/gi;
+  let metaMatch;
+  while ((metaMatch = metaRegex.exec(rawContent)) !== null) {
+    // Strip embedded <SKILL>/<PLAN>/<LEARN>/etc. blocks first so markdown examples inside SKILL.md
+    // never collide with top-level `/<name> is a [Slash Command]:` or `/<name> is a [Workflow]:` lines.
+    const strippedMeta = metaMatch[1].replace(
+      /<(SKILL|PLAN|LEARN|GRILL_ME|TEAMWORK|ORCHESTRATOR|SUBAGENT)>[\s\S]*?<\/\1>/gi,
+      ''
+    );
+    const declRe = /^\/([A-Za-z][A-Za-z0-9_:-]*) is a \[(?:Slash Command|Workflow)\]:[ \t]*$/gm;
+    let dm;
+    while ((dm = declRe.exec(strippedMeta)) !== null) {
+      pushCmd(dm[1]);
+    }
+  }
+
+  // `/compact` has no `modelFacingText`, so language_server omits `[Slash Command]` in `<ADDITIONAL_METADATA>`
+  // and immediately emits a `CHECKPOINT` step on the next line.
+  if (commands.length === 0 && nextRawLine) {
+    const reqMatch = rawContent.match(/<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/i);
+    const reqTrimmed = (reqMatch ? reqMatch[1] : rawContent).trim();
+    if (/^\/compact(?:\s|$)/i.test(reqTrimmed) && /"type"\s*:\s*"CHECKPOINT"/.test(nextRawLine)) {
+      pushCmd('compact');
+    }
+  }
+
+  return commands;
+}
+
+export function normalizeUserPromptMentions(text, workspacePath = '') {
+  if (!text || typeof text !== 'string') return '';
+  const wsAbs = workspacePath
+    ? normalizeLocalFilePath(workspacePath).replace(/\\/g, '/').replace(/\/+$/, '')
+    : '';
+  const wsCmp = process.platform === 'win32' ? wsAbs.toLowerCase() : wsAbs;
+
+  const replaceOutsideCode = (segment) =>
+    segment.replace(/@\[([^\r\n\]]+)\]/g, (fullMatch, rawInner) => {
+      const inner = String(rawInner || '').trim();
+      if (!inner) return fullMatch;
+
+      const isFileUri = /^file:\/\//i.test(inner);
+      const isWinAbs = /^[A-Za-z]:[\\/]/.test(inner) || inner.startsWith('\\\\');
+      const isPosixAbs = inner.startsWith('/');
+
+      if (!isFileUri && !isWinAbs && !isPosixAbs) {
+        const relClean = inner
+          .replace(/\\/g, '/')
+          .replace(/^(?:\.\/)+/, '')
+          .replace(/\/+$/, '');
+        if (relClean && relClean !== '.' && !relClean.startsWith('..') && !/\s/.test(relClean)) {
+          return `@${relClean}`;
+        }
+        return fullMatch;
+      }
+
+      if (wsAbs) {
+        const candNorm = normalizeLocalFilePath(inner).replace(/\\/g, '/').replace(/\/+$/, '');
+        const candCmp = process.platform === 'win32' ? candNorm.toLowerCase() : candNorm;
+        if (candCmp.startsWith(`${wsCmp}/`)) {
+          const relSlice = candNorm.slice(wsAbs.length + 1);
+          if (relSlice && !/\s/.test(relSlice)) {
+            return `@${relSlice}`;
+          }
+        }
+      }
+
+      return fullMatch;
+    });
+
+  const codeSpanRe = /```[\s\S]*?(?:```|$)|`[^`\r\n]*`/g;
+  let out = '';
+  let cursor = 0;
+  let cm;
+  while ((cm = codeSpanRe.exec(text)) !== null) {
+    if (cm.index > cursor) {
+      out += replaceOutsideCode(text.slice(cursor, cm.index));
+    }
+    out += cm[0];
+    cursor = cm.index + cm[0].length;
+  }
+  if (cursor < text.length) {
+    out += replaceOutsideCode(text.slice(cursor));
+  }
+  return out;
 }
 
 function isCodexSystemWrapper(text) {
@@ -205,6 +313,11 @@ function summarizeToolCall(tc) {
   if (name === 'invoke_subagent') {
     return `调用子代理: ${args.Role || args.TypeName || 'subagent'}`;
   }
+  if (name === 'ask_question') {
+    const parsedQs = parseQuestionsArray(args.questions);
+    const firstQ = parsedQs[0]?.question ? String(parsedQs[0].question).slice(0, 60) : '';
+    return firstQ ? `等待用户回答: ${firstQ}` : '等待用户回答问题';
+  }
   if (name === 'update_steps' || name === 'update_focus') {
     return null;
   }
@@ -236,15 +349,19 @@ export class SessionService extends EventEmitter {
     // Whole-file line array cache for transcript_full.jsonl keyed by path -> { mtimeMs, size, lines }
     this.fullFileLinesCache = new Map();
 
+    // Active Antigravity pending `ask_question` map: sessionId -> normalized PendingQuestionPayload
+    this.pendingQuestions = new Map();
+
     this.cdpStatus = { available: false, browser: null, note: '' };
   }
 
   start() {
     this._checkCdpStatus().catch(() => {});
     fetchAntigravityModelCatalog({ forceRefresh: true }).catch(() => {});
+    this._syncOnce({ forceRefresh: true }).catch(() => {});
     if (this.listTimer) clearInterval(this.listTimer);
     this.listTimer = setInterval(() => {
-      this._pollSessionListChanges();
+      this._syncOnce().catch(() => {});
     }, LIST_POLL_MS);
     this.listTimer.unref?.();
 
@@ -754,12 +871,47 @@ export class SessionService extends EventEmitter {
 
   // ─── Internal Pollers ──────────────────────────────────────────────────────
 
+  async _refreshPendingQuestions({ forceRefresh = false } = {}) {
+    try {
+      const prevSig = [...this.pendingQuestions.entries()]
+        .map(([sid, q]) => `${sid}:${q?.questionId || ''}`)
+        .sort()
+        .join('|');
+      const latest = await fetchAllAntigravityPendingQuestions({ forceRefresh });
+      this.pendingQuestions = latest instanceof Map ? latest : new Map();
+      const nextSig = [...this.pendingQuestions.entries()]
+        .map(([sid, q]) => `${sid}:${q?.questionId || ''}`)
+        .sort()
+        .join('|');
+      return prevSig !== nextSig;
+    } catch (err) {
+      logger.warn('SessionService', `Pending question refresh warning: ${err.message}`);
+      return false;
+    }
+  }
+
+  async _syncOnce({ forceRefresh = false } = {}) {
+    await this._refreshPendingQuestions({ forceRefresh });
+    this._pollSessionListChanges();
+  }
+
+  clearPendingQuestion(sessionId) {
+    const sid = String(sessionId || '').trim();
+    if (!sid) return false;
+    const existed = this.pendingQuestions.delete(sid);
+    invalidateAntigravityPendingQuestionsCache(sid);
+    return existed;
+  }
+
   _pollSessionListChanges() {
     try {
       const res = this.listSessions();
       const fp = res.sessions
         .slice(0, 30)
-        .map((s) => `${s.id}:${s.status}:${s.updatedAt}:${s.subagentCount}:${(s.preview || '').slice(0, 30)}`)
+        .map((s) => {
+          const qId = s.source === 'antigravity' ? (this.pendingQuestions.get(s.id)?.questionId || '') : '';
+          return `${s.id}:${s.status}:${qId}:${s.updatedAt}:${s.subagentCount}:${(s.preview || '').slice(0, 30)}`;
+        })
         .join('|');
       if (fp !== this.lastListFingerprint) {
         this.lastListFingerprint = fp;
@@ -774,6 +926,7 @@ export class SessionService extends EventEmitter {
     if (this.subscriptions.size === 0) return;
 
     const groups = new Map();
+    let hasAntigravityGroup = false;
     for (const sub of this.subscriptions.values()) {
       let g = groups.get(sub.sessionKey);
       if (!g) {
@@ -781,6 +934,16 @@ export class SessionService extends EventEmitter {
         groups.set(sub.sessionKey, g);
       }
       g.subs.push(sub);
+      if (sub.source === 'antigravity') {
+        hasAntigravityGroup = true;
+      }
+    }
+
+    if (hasAntigravityGroup) {
+      const pendingChanged = await this._refreshPendingQuestions();
+      if (pendingChanged) {
+        this._pollSessionListChanges();
+      }
     }
 
     let agGroups = [];
@@ -863,10 +1026,12 @@ export class SessionService extends EventEmitter {
       detail.session?.status,
       detail.session?.currentModelId || '',
       detail.session?.currentModelLabel || '',
+      detail.pendingQuestion?.questionId || '',
       detail.messages?.length || 0,
       lastMsg?.id || '',
       (lastMsg?.text || '').length,
       (lastMsg?.toolSteps || []).length,
+      (lastMsg?.commands || []).join(','),
       lastMsg?.status || '',
       (detail.subagents || []).map((s) => `${s.id}:${s.status}:${s.stepCount}`).join(','),
       (detail.artifacts || []).length,
@@ -916,6 +1081,21 @@ export class SessionService extends EventEmitter {
       childMap.set(c.parent_conversation_id, list);
     }
 
+    const collectDescendants = (rootCid) => {
+      const allDesc = [];
+      const visited = new Set([rootCid]);
+      const queue = [...(childMap.get(rootCid) || [])];
+      while (queue.length > 0) {
+        const cur = queue.shift();
+        if (!cur?.conversation_id || visited.has(cur.conversation_id)) continue;
+        visited.add(cur.conversation_id);
+        allDesc.push(cur);
+        const nested = childMap.get(cur.conversation_id);
+        if (nested) queue.push(...nested);
+      }
+      return allDesc;
+    };
+
     const brainRoot = path.join(getGeminiAntigravityDir(), 'brain');
     const createdMap = loadCreatedProjectsMap();
 
@@ -925,7 +1105,7 @@ export class SessionService extends EventEmitter {
       const decoded = decodeWorkspaceInfo(r.workspace_uris);
       const project = decoded.workspacePath ? decoded.project : savedProj?.project || decoded.project;
       const workspacePath = decoded.workspacePath || savedProj?.workspacePath || '';
-      const children = childMap.get(cid) || [];
+      const children = collectDescendants(cid);
       const runningSubagents = children.filter(
         (c) => c.status === 'CASCADE_RUN_STATUS_RUNNING' || Number(c.not_fully_idle) === 1
       ).length;
@@ -940,8 +1120,11 @@ export class SessionService extends EventEmitter {
       } catch { /* ignore */ }
 
       const rawStatus = String(r.status || '');
+      const pendingQ = this.pendingQuestions.get(cid) || null;
       let mappedStatus = 'done';
-      if (rawStatus === 'CASCADE_RUN_STATUS_RUNNING' || Number(r.not_fully_idle) === 1 || runningSubagents > 0) {
+      if (pendingQ) {
+        mappedStatus = 'waiting_input';
+      } else if (rawStatus === 'CASCADE_RUN_STATUS_RUNNING' || Number(r.not_fully_idle) === 1 || runningSubagents > 0) {
         mappedStatus = 'running';
       } else if (rawStatus.includes('WAIT')) {
         mappedStatus = 'waiting_approval';
@@ -949,6 +1132,9 @@ export class SessionService extends EventEmitter {
         mappedStatus = 'error';
       }
 
+      const firstPendingQText = pendingQ?.questions?.[0]?.question
+        ? `💬 ${String(pendingQ.questions[0].question).slice(0, 110)}`
+        : '';
       const savedModel = getSessionModelChoice('antigravity', cid);
       return {
         id: cid,
@@ -956,7 +1142,11 @@ export class SessionService extends EventEmitter {
         title: (r.title || '').trim() || savedProj?.title || '未命名会话',
         project,
         workspacePath,
-        preview: cleanUserPrompt(r.preview || '').slice(0, 120) || savedProj?.preview || `共 ${r.step_count || 0} 步`,
+        preview:
+          firstPendingQText ||
+          normalizeUserPromptMentions(cleanUserPrompt(r.preview || ''), workspacePath).slice(0, 120) ||
+          savedProj?.preview ||
+          `共 ${r.step_count || 0} 步`,
         status: mappedStatus,
         stepCount: Number(r.step_count || 0),
         subagentCount: children.length,
@@ -972,14 +1162,17 @@ export class SessionService extends EventEmitter {
     for (const [cid, rec] of Object.entries(createdMap)) {
       if (!cid || seenIds.has(cid) || rec?.source !== 'antigravity') continue;
       const savedModel = getSessionModelChoice('antigravity', cid);
+      const pendingQ = this.pendingQuestions.get(cid) || null;
       dbSessions.push({
         id: cid,
         source: 'antigravity',
         title: rec.title || rec.project || '新建项目',
         project: rec.project || '新建项目',
         workspacePath: rec.workspacePath || '',
-        preview: `新建项目目录：${rec.workspacePath || ''}`,
-        status: 'done',
+        preview: pendingQ?.questions?.[0]?.question
+          ? `💬 ${String(pendingQ.questions[0].question).slice(0, 110)}`
+          : `新建项目目录：${rec.workspacePath || ''}`,
+        status: pendingQ ? 'waiting_input' : 'done',
         stepCount: 0,
         subagentCount: 0,
         runningSubagentCount: 0,
@@ -991,19 +1184,19 @@ export class SessionService extends EventEmitter {
     return dbSessions;
   }
 
-  _readFullStepLine(sessionId, fullPath, zeroBasedLineIdx) {
+  _readFullStepLine(sessionId, fullPath, zeroBasedLineIdx, expectedStepIndex = undefined) {
     try {
       if (!fs.existsSync(fullPath)) return null;
       const st = fs.statSync(fullPath);
       const sig = `${st.mtimeMs}:${st.size}`;
-      const cacheKey = `${sessionId}:${sig}:${zeroBasedLineIdx}`;
+      const cacheKey = `${sessionId}:${sig}:${zeroBasedLineIdx}:${expectedStepIndex ?? ''}`;
       if (this.fullLineCache.has(cacheKey)) {
         return this.fullLineCache.get(cacheKey);
       }
 
       let fileEntry = this.fullFileLinesCache.get(fullPath);
       if (!fileEntry || fileEntry.mtimeMs !== st.mtimeMs || fileEntry.size !== st.size) {
-        const lines = fs.readFileSync(fullPath, 'utf-8').split(/\r?\n/);
+        const lines = fs.readFileSync(fullPath, 'utf-8').split(/\r?\n/).filter(Boolean);
         if (this.fullFileLinesCache.size >= 4) {
           this.fullFileLinesCache.clear();
         }
@@ -1011,9 +1204,29 @@ export class SessionService extends EventEmitter {
         this.fullFileLinesCache.set(fullPath, fileEntry);
       }
 
+      let parsed = null;
       const raw = fileEntry.lines[zeroBasedLineIdx];
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
+      if (raw) {
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          parsed = null;
+        }
+      }
+      if (
+        expectedStepIndex !== undefined &&
+        (!parsed || (parsed.step_index !== undefined && parsed.step_index !== expectedStepIndex))
+      ) {
+        const needle = `"step_index":${Number(expectedStepIndex)}`;
+        const matchedLine = fileEntry.lines.find((l) => l.includes(needle) || l.includes(`"step_index": ${Number(expectedStepIndex)}`));
+        if (matchedLine) {
+          try {
+            const candidate = JSON.parse(matchedLine);
+            if (candidate?.step_index === expectedStepIndex) parsed = candidate;
+          } catch { /* ignore */ }
+        }
+      }
+      if (!parsed) return null;
       if (this.fullLineCache.size > 400) {
         this.fullLineCache.clear();
       }
@@ -1063,11 +1276,19 @@ export class SessionService extends EventEmitter {
         if (step.source === 'USER_EXPLICIT' && step.type === 'USER_INPUT') {
           currentAgentTurn = null;
           let rawContent = step.content || '';
-          if (trunc.includes('content')) {
-            const full = this._readFullStepLine(sessionId, trFullPath, idx);
+          if (
+            trunc.length > 0 ||
+            (rawContent.includes('<ADDITIONAL_METADATA>') && !rawContent.includes('</ADDITIONAL_METADATA>')) ||
+            (rawContent.includes('<USER_REQUEST>') && !rawContent.includes('</USER_REQUEST>'))
+          ) {
+            const full = this._readFullStepLine(sessionId, trFullPath, idx, step.step_index);
             if (full?.content) rawContent = full.content;
           }
-          let cleanText = cleanUserPrompt(rawContent);
+          const commands = extractUserInputCommands(rawContent, rawLines[idx + 1] || '');
+          let cleanText = normalizeUserPromptMentions(
+            cleanUserPrompt(rawContent),
+            sessionMeta.workspacePath
+          );
           if (Array.isArray(step.media) && step.media.length > 0) {
             const mediaLinks = step.media
               .filter((m) => m?.uri)
@@ -1077,11 +1298,12 @@ export class SessionService extends EventEmitter {
               cleanText = cleanText ? `${cleanText}\n\n${mediaLinks}` : mediaLinks;
             }
           }
-          if (cleanText) {
+          if (cleanText || commands.length > 0) {
             messages.push({
               id: `step-${step.step_index ?? idx}`,
               role: 'user',
-              text: cleanText,
+              text: cleanText || commands.join(' '),
+              commands,
               thinkingSummary: '',
               toolSteps: [],
               status: 'done',
@@ -1099,7 +1321,7 @@ export class SessionService extends EventEmitter {
             rawSys.includes(MOBILE_USER_PROMPT_PREFIX.slice(0, 8)) ||
             rawSys.includes(LEGACY_MOBILE_USER_PROMPT_PREFIX.slice(0, 8))
           ) {
-            const full = this._readFullStepLine(sessionId, trFullPath, idx);
+            const full = this._readFullStepLine(sessionId, trFullPath, idx, step.step_index);
             if (full?.content) rawSys = full.content;
           }
           const activePrefix = rawSys.includes(MOBILE_USER_PROMPT_PREFIX)
@@ -1110,15 +1332,19 @@ export class SessionService extends EventEmitter {
           if (activePrefix) {
             const prefixIdx = rawSys.indexOf(activePrefix);
             currentAgentTurn = null;
-            const extracted = rawSys
-              .slice(prefixIdx + activePrefix.length)
-              .replace(/<\/SYSTEM_MESSAGE>[\s\S]*$/i, '')
-              .trim();
+            const extracted = normalizeUserPromptMentions(
+              rawSys
+                .slice(prefixIdx + activePrefix.length)
+                .replace(/<\/SYSTEM_MESSAGE>[\s\S]*$/i, '')
+                .trim(),
+              sessionMeta.workspacePath
+            );
             if (extracted) {
               messages.push({
                 id: `step-${step.step_index ?? idx}`,
                 role: 'user',
                 text: extracted,
+                commands: [],
                 thinkingSummary: '',
                 toolSteps: [],
                 status: 'done',
@@ -1137,10 +1363,14 @@ export class SessionService extends EventEmitter {
           let toolCalls = Array.isArray(step.tool_calls) ? step.tool_calls : [];
 
           if (trunc.includes('content') || trunc.includes('tool_calls')) {
-            const hasWriteOrEdit = toolCalls.some(
-              (t) => t.name === 'write_file' || t.name === 'edit_file' || t.name === 'invoke_subagent'
+            const hasRichToolArgs = toolCalls.some(
+              (t) =>
+                t.name === 'write_file' ||
+                t.name === 'edit_file' ||
+                t.name === 'invoke_subagent' ||
+                t.name === 'ask_question'
             );
-            if (trunc.includes('content') || hasWriteOrEdit) {
+            if (trunc.includes('content') || hasRichToolArgs) {
               const full = this._readFullStepLine(sessionId, trFullPath, idx);
               if (full) {
                 if (trunc.includes('content') && full.content) contentText = full.content.trim();
@@ -1150,7 +1380,18 @@ export class SessionService extends EventEmitter {
           }
 
           const toolStepLabels = [];
-          for (const tc of toolCalls) {
+          for (const rawTc of toolCalls) {
+            let tc = rawTc;
+            const rawArgs = rawTc.args || rawTc.arguments || {};
+            if (rawTc.name === 'ask_question' && typeof rawArgs.questions === 'string') {
+              tc = {
+                ...rawTc,
+                args: {
+                  ...rawArgs,
+                  questions: parseQuestionsArray(rawArgs.questions),
+                },
+              };
+            }
             const label = summarizeToolCall(tc);
             if (label) toolStepLabels.push(label);
 
@@ -1319,9 +1560,11 @@ export class SessionService extends EventEmitter {
       stateDefaultObj?.label ||
       '默认模型';
 
+    const pendingQuestion = this.pendingQuestions.get(sessionId) || null;
     return {
       session: {
         ...sessionMeta,
+        status: pendingQuestion ? 'waiting_input' : sessionMeta.status,
         cdpAvailable: this.cdpStatus.available,
         currentModelId,
         currentModelLabel,
@@ -1330,6 +1573,7 @@ export class SessionService extends EventEmitter {
       messages: messages.slice(-100),
       subagents,
       artifacts: artifactsOut.slice(0, 100),
+      pendingQuestion,
       ts: Date.now(),
     };
   }
@@ -1342,9 +1586,20 @@ export class SessionService extends EventEmitter {
       db = new DatabaseSync(dbPath, { open: true, readOnly: true });
       const rows = db
         .prepare(
-          `SELECT conversation_id, title, preview, agent_name, status, not_fully_idle, step_count, last_modified_time
-             FROM conversation_summaries
-            WHERE parent_conversation_id = ?
+          `WITH RECURSIVE descendants(
+             conversation_id, parent_conversation_id, title, preview, agent_name, status, not_fully_idle, step_count, last_modified_time, depth
+           ) AS (
+             SELECT conversation_id, parent_conversation_id, title, preview, agent_name, status, not_fully_idle, step_count, last_modified_time, 1
+               FROM conversation_summaries
+              WHERE parent_conversation_id = ?
+             UNION ALL
+             SELECT cs.conversation_id, cs.parent_conversation_id, cs.title, cs.preview, cs.agent_name, cs.status, cs.not_fully_idle, cs.step_count, cs.last_modified_time, d.depth + 1
+               FROM conversation_summaries cs
+               JOIN descendants d ON cs.parent_conversation_id = d.conversation_id
+              WHERE d.depth < 6
+           )
+           SELECT conversation_id, title, preview, agent_name, status, not_fully_idle, step_count, last_modified_time
+             FROM descendants
             ORDER BY last_modified_time DESC`
         )
         .all(parentId);
@@ -1692,6 +1947,7 @@ export class SessionService extends EventEmitter {
       messages: allMessages.slice(-100),
       subagents: [],
       artifacts: [],
+      pendingQuestion: null,
       ts: Date.now(),
     };
   }

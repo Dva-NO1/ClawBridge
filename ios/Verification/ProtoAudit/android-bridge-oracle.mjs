@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
-  EXPECTED_53_MESSAGE_TYPES,
+  EXPECTED_55_MESSAGE_TYPES,
   OUTBOUND_ALLOWED_KEYS,
 } from './torture-vectors.mjs';
 
@@ -209,11 +209,11 @@ export function validateEnvelopeAgainstOracle(rawOrObj, { direction = 'auto', br
   const { type } = bridgeParsed.envelope;
   const payload = rawJson.payload;
 
-  if (!EXPECTED_53_MESSAGE_TYPES.includes(type)) {
+  if (!EXPECTED_55_MESSAGE_TYPES.includes(type)) {
     return {
       ok: false,
       errorCode: 'unknown_message_type',
-      message: `Message type "${type}" is NOT in the approved 53 Protocol v1 types`,
+      message: `Message type "${type}" is NOT in the approved 55 Protocol v1 types`,
     };
   }
 
@@ -323,6 +323,51 @@ function validatePayloadSpecifics(type, p, isOutbound) {
       }
       if (p.mode === 'snapshot' && !isPlainObject(p.session)) {
         return 'session.stream(snapshot) requires session object';
+      }
+      if (p.pendingQuestion !== undefined && p.pendingQuestion !== null) {
+        if (!isPlainObject(p.pendingQuestion)) {
+          return 'session.stream.pendingQuestion must be object|null when present';
+        }
+        if (typeof p.pendingQuestion.questionId !== 'string' || !Array.isArray(p.pendingQuestion.questions)) {
+          return 'session.stream.pendingQuestion requires string questionId & questions[]';
+        }
+      }
+      return null;
+
+    case 'session.question.answer':
+      if (
+        typeof p.sessionId !== 'string' ||
+        typeof p.source !== 'string' ||
+        typeof p.questionId !== 'string'
+      ) {
+        return 'session.question.answer requires string sessionId, source, questionId';
+      }
+      if (p.questionIndex !== undefined && typeof p.questionIndex !== 'number') {
+        return 'session.question.answer.questionIndex must be number when present';
+      }
+      if (p.optionIndex !== undefined && typeof p.optionIndex !== 'number') {
+        return 'session.question.answer.optionIndex must be number when present';
+      }
+      if (p.optionIndices !== undefined && !Array.isArray(p.optionIndices)) {
+        return 'session.question.answer.optionIndices must be array when present';
+      }
+      if (p.selectedOptionIds !== undefined && !Array.isArray(p.selectedOptionIds)) {
+        return 'session.question.answer.selectedOptionIds must be array when present';
+      }
+      if (p.text !== undefined && typeof p.text !== 'string') {
+        return 'session.question.answer.text must be string when present';
+      }
+      if (p.answers !== undefined && !Array.isArray(p.answers)) {
+        return 'session.question.answer.answers must be array when present';
+      }
+      return null;
+
+    case 'session.question.ack':
+      if (typeof p.ok !== 'boolean' || typeof p.sessionId !== 'string') {
+        return 'session.question.ack requires boolean ok & string sessionId';
+      }
+      if (!p.ok && typeof p.error !== 'string') {
+        return 'session.question.ack(ok=false) requires string error';
       }
       return null;
 
