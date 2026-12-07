@@ -26,6 +26,17 @@ data class CodexOpenAiQuotaUi(
     val window7d: QuotaBucketUi? = null,
 )
 
+data class DshAccountQuotaUi(
+    val available: Boolean = false,
+    val pausedBySafetyGate: Boolean = false,
+    val planName: String = "DeepSeek Harness",
+    val accountLabel: String = "",
+    val cnyBalance: String? = null,
+    val usdBalance: String? = null,
+    val bonusBalance: String? = null,
+    val fetchedAt: Long? = null,
+)
+
 data class QuotaDashboardState(
     val available: Boolean = false,
     val planName: String = "Antigravity",
@@ -36,6 +47,7 @@ data class QuotaDashboardState(
     val gemini: QuotaGroupCardUi? = null,
     val claudeGpt: QuotaGroupCardUi? = null,
     val codexOpenAi: CodexOpenAiQuotaUi? = null,
+    val dshQuota: DshAccountQuotaUi? = null,
 ) {
     fun isStale(nowMs: Long = System.currentTimeMillis()): Boolean {
         val ts = fetchedAt ?: return true

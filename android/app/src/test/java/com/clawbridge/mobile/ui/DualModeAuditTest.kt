@@ -135,7 +135,7 @@ class DualModeAuditTest {
                 id = "s-lan-1",
                 source = "antigravity",
                 title = "ClawBridge 双模式内网直连联调",
-                project = "手机管理",
+                project = "mobile-workspace",
                 workspacePath = "C:/Projects/ClawBridgeDemo",
                 preview = "局域网 WebSocket 直连延迟 2ms，双向收发正常",
                 status = "running",

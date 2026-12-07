@@ -1,4 +1,4 @@
-﻿package com.clawbridge.mobile.ui
+package com.clawbridge.mobile.ui
 
 import android.graphics.Bitmap
 import android.graphics.Canvas

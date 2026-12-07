@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -48,7 +50,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -89,7 +91,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -197,6 +198,7 @@ fun SessionDetailScreen(
     onOpenDownloadedUri: (String, String?) -> Unit,
     isDarkMode: Boolean = ClawColors.isDark,
     onToggleDarkMode: () -> Unit = {},
+    initialStartAtTop: Boolean = false,
 ) {
     BackHandler(onBack = onBack)
 
@@ -259,20 +261,43 @@ fun SessionDetailScreen(
     var initialScrollRestored by remember(detail.session.id) { mutableStateOf(false) }
     val currentMessages by rememberUpdatedState(detail.messages)
 
+    fun jumpToCurrentConversation() {
+        subTab = 0
+        val targetCount = detail.messages.size
+        if (targetCount <= 0) return
+        settingsStore?.saveSessionScrollPosition(
+            sessionId = detail.session.id,
+            anchorMessageId = CHAT_STREAM_BOTTOM_ANCHOR_KEY,
+            index = targetCount,
+            offset = 0,
+        )
+        scope.launch {
+            runCatching {
+                listState.scrollToBottomAnchor(targetCount)
+            }
+        }
+    }
+
     LaunchedEffect(detail.session.id, detail.messages.isNotEmpty()) {
         if (!initialScrollRestored && detail.messages.isNotEmpty()) {
             runCatching {
-                val saved = settingsStore?.getSessionScrollPosition(detail.session.id)
-                if (saved != null) {
-                    val anchorIdx = detail.messages.indexOfFirst { it.id == saved.anchorMessageId }
-                    if (anchorIdx >= 0) {
-                        listState.scrollToItem(anchorIdx, saved.offset)
-                    } else {
-                        val boundedIdx = saved.index.coerceIn(0, detail.messages.lastIndex)
-                        listState.scrollToItem(boundedIdx, saved.offset)
-                    }
+                if (initialStartAtTop) {
+                    listState.scrollToItem(0, 0)
                 } else {
-                    listState.scrollToItem(detail.messages.lastIndex)
+                    val saved = settingsStore?.getSessionScrollPosition(detail.session.id)
+                    if (saved != null && saved.anchorMessageId != CHAT_STREAM_BOTTOM_ANCHOR_KEY) {
+                        val anchorIdx = detail.messages.indexOfFirst { it.id == saved.anchorMessageId }
+                        if (anchorIdx >= 0) {
+                            listState.scrollToItem(anchorIdx, saved.offset)
+                        } else if (saved.index >= detail.messages.size) {
+                            listState.scrollToBottomAnchor(detail.messages.size)
+                        } else {
+                            val boundedIdx = saved.index.coerceIn(0, detail.messages.lastIndex)
+                            listState.scrollToItem(boundedIdx, saved.offset)
+                        }
+                    } else {
+                        listState.scrollToBottomAnchor(detail.messages.size)
+                    }
                 }
             }
             initialScrollRestored = true
@@ -281,18 +306,33 @@ fun SessionDetailScreen(
 
     LaunchedEffect(detail.session.id, initialScrollRestored) {
         if (!initialScrollRestored || settingsStore == null) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.canScrollForward,
+            )
+        }
             .distinctUntilChanged()
             .debounce(180L)
-            .collect { (idx, offset) ->
+            .collect { (idx, offset, canForward) ->
                 val msgs = currentMessages
-                if (msgs.isNotEmpty() && idx in msgs.indices) {
-                    settingsStore.saveSessionScrollPosition(
-                        sessionId = detail.session.id,
-                        anchorMessageId = msgs[idx].id,
-                        index = idx,
-                        offset = offset
-                    )
+                if (msgs.isNotEmpty()) {
+                    if (!canForward) {
+                        settingsStore.saveSessionScrollPosition(
+                            sessionId = detail.session.id,
+                            anchorMessageId = CHAT_STREAM_BOTTOM_ANCHOR_KEY,
+                            index = msgs.size,
+                            offset = 0
+                        )
+                    } else if (idx in msgs.indices) {
+                        settingsStore.saveSessionScrollPosition(
+                            sessionId = detail.session.id,
+                            anchorMessageId = msgs[idx].id,
+                            index = idx,
+                            offset = offset
+                        )
+                    }
                 }
             }
     }
@@ -301,14 +341,23 @@ fun SessionDetailScreen(
         onDispose {
             settingsStore?.saveSessionDraft(detail.session.id, latestDraft)
             if (initialScrollRestored && settingsStore != null && currentMessages.isNotEmpty()) {
-                val idx = listState.firstVisibleItemIndex.coerceIn(0, currentMessages.lastIndex)
-                val offset = listState.firstVisibleItemScrollOffset
-                settingsStore.saveSessionScrollPosition(
-                    sessionId = detail.session.id,
-                    anchorMessageId = currentMessages[idx].id,
-                    index = idx,
-                    offset = offset
-                )
+                if (!listState.canScrollForward) {
+                    settingsStore.saveSessionScrollPosition(
+                        sessionId = detail.session.id,
+                        anchorMessageId = CHAT_STREAM_BOTTOM_ANCHOR_KEY,
+                        index = currentMessages.size,
+                        offset = 0
+                    )
+                } else {
+                    val idx = listState.firstVisibleItemIndex.coerceIn(0, currentMessages.lastIndex)
+                    val offset = listState.firstVisibleItemScrollOffset
+                    settingsStore.saveSessionScrollPosition(
+                        sessionId = detail.session.id,
+                        anchorMessageId = currentMessages[idx].id,
+                        index = idx,
+                        offset = offset
+                    )
+                }
             }
         }
     }
@@ -319,11 +368,13 @@ fun SessionDetailScreen(
     }
     LaunchedEffect(lastMsgKey) {
         if (initialScrollRestored && subTab == 0 && detail.messages.isNotEmpty()) {
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val nearBottom = !listState.canScrollForward || (detail.messages.lastIndex - lastVisible <= 2)
+            val nearBottom = !listState.canScrollForward ||
+                listState.layoutInfo.visibleItemsInfo.any {
+                    it.key == CHAT_STREAM_BOTTOM_ANCHOR_KEY || it.index >= detail.messages.size
+                }
             if (nearBottom) {
                 runCatching {
-                    listState.scrollToItem(detail.messages.lastIndex)
+                    listState.scrollToBottomAnchor(detail.messages.size)
                 }
             }
         }
@@ -331,7 +382,7 @@ fun SessionDetailScreen(
 
     val showJumpToBottom by remember {
         derivedStateOf {
-            subTab == 0 && detail.messages.size > 3 && listState.canScrollForward
+            subTab == 0 && detail.messages.isNotEmpty() && listState.canScrollForward
         }
     }
 
@@ -541,11 +592,12 @@ fun SessionDetailScreen(
                         subtitle = "即将发送快捷指令：$label",
                         forcePin = false
                     ) {
+                        subTab = 0
                         onSendQuickCommand(key, label)
                         scope.launch {
                             runCatching {
                                 if (detail.messages.isNotEmpty()) {
-                                    listState.scrollToItem(detail.messages.lastIndex)
+                                    listState.scrollToBottomAnchor(detail.messages.size)
                                 }
                             }
                         }
@@ -560,6 +612,7 @@ fun SessionDetailScreen(
                             subtitle = "即将发送「${att.fileName}」到桌面会话",
                             forcePin = false
                         ) {
+                            subTab = 0
                             stagedAttachment = null
                             dismissedTriggerSignature = null
                             draftFieldValue = TextFieldValue("")
@@ -568,7 +621,7 @@ fun SessionDetailScreen(
                             scope.launch {
                                 runCatching {
                                     if (detail.messages.isNotEmpty()) {
-                                        listState.scrollToItem(detail.messages.lastIndex)
+                                        listState.scrollToBottomAnchor(detail.messages.size)
                                     }
                                 }
                             }
@@ -579,6 +632,7 @@ fun SessionDetailScreen(
                             subtitle = "请输入安全 PIN 后发送消息",
                             forcePin = false
                         ) {
+                            subTab = 0
                             dismissedTriggerSignature = null
                             draftFieldValue = TextFieldValue("")
                             settingsStore?.clearSessionDraft(detail.session.id)
@@ -586,7 +640,7 @@ fun SessionDetailScreen(
                             scope.launch {
                                 runCatching {
                                     if (detail.messages.isNotEmpty()) {
-                                        listState.scrollToItem(detail.messages.lastIndex)
+                                        listState.scrollToBottomAnchor(detail.messages.size)
                                     }
                                 }
                             }
@@ -757,7 +811,7 @@ fun SessionDetailScreen(
                 }
             }
 
-            // Horizontally scrollable sub-tabs so 360dp small screens never wrap awkwardly
+            // Horizontally scrollable sub-tabs + right-pinned quick jump pill so 360dp screens never clip
             val subChipColors = FilterChipDefaults.filterChipColors(
                 containerColor = ClawColors.Surface,
                 labelColor = ClawColors.TextSecondary,
@@ -767,46 +821,90 @@ fun SessionDetailScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = ClawDimens.ScreenPadding, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(ClawDimens.SpaceSm)
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = subTab == 0,
-                    onClick = { subTab = 0 },
-                    colors = subChipColors,
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(ClawDimens.SpaceSm),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
                         selected = subTab == 0,
-                        borderColor = ClawColors.Border,
-                        selectedBorderColor = ClawColors.Primary
-                    ),
-                    label = { Text("消息流 (${detail.messages.size})", style = MaterialTheme.typography.labelMedium) }
-                )
-                FilterChip(
-                    selected = subTab == 1,
-                    onClick = { subTab = 1 },
-                    colors = subChipColors,
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
+                        onClick = { subTab = 0 },
+                        colors = subChipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = subTab == 0,
+                            borderColor = ClawColors.Border,
+                            selectedBorderColor = ClawColors.Primary
+                        ),
+                        label = { Text("消息流 (${detail.messages.size})", style = MaterialTheme.typography.labelMedium) }
+                    )
+                    FilterChip(
                         selected = subTab == 1,
-                        borderColor = ClawColors.Border,
-                        selectedBorderColor = ClawColors.Primary
-                    ),
-                    label = { Text("子代理 (${detail.subagents.size})", style = MaterialTheme.typography.labelMedium) }
-                )
-                FilterChip(
-                    selected = subTab == 2,
-                    onClick = { subTab = 2 },
-                    colors = subChipColors,
-                    border = FilterChipDefaults.filterChipBorder(
-                        enabled = true,
+                        onClick = { subTab = 1 },
+                        colors = subChipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = subTab == 1,
+                            borderColor = ClawColors.Border,
+                            selectedBorderColor = ClawColors.Primary
+                        ),
+                        label = { Text("子代理 (${detail.subagents.size})", style = MaterialTheme.typography.labelMedium) }
+                    )
+                    FilterChip(
                         selected = subTab == 2,
-                        borderColor = ClawColors.Border,
-                        selectedBorderColor = ClawColors.Primary
-                    ),
-                    label = { Text("产物与 Diff (${detail.artifacts.size})", style = MaterialTheme.typography.labelMedium) }
-                )
+                        onClick = { subTab = 2 },
+                        colors = subChipColors,
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = subTab == 2,
+                            borderColor = ClawColors.Border,
+                            selectedBorderColor = ClawColors.Primary
+                        ),
+                        label = { Text("产物与 Diff (${detail.artifacts.size})", style = MaterialTheme.typography.labelMedium) }
+                    )
+                }
+
+                if (showJumpToBottom) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        onClick = { jumpToCurrentConversation() },
+                        shape = CircleShape,
+                        color = ClawColors.PrimarySoft,
+                        contentColor = ClawColors.Primary,
+                        border = BorderStroke(1.dp, ClawColors.Primary),
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .testTag("btn_subtab_jump_bottom")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                                contentDescription = null,
+                                tint = ClawColors.Primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "直达底部",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = ClawColors.Primary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
 
             if (detail.loading && detail.messages.isEmpty()) {
@@ -826,6 +924,7 @@ fun SessionDetailScreen(
                 ) {
                     when (subTab) {
                         0 -> MessageStreamList(
+                            source = detail.session.source,
                             messages = detail.messages,
                             listState = listState,
                             desktopOnline = desktopOnline,
@@ -842,28 +941,40 @@ fun SessionDetailScreen(
                     }
 
                     if (showJumpToBottom) {
-                        SmallFloatingActionButton(
-                            onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        listState.animateScrollToItem(detail.messages.lastIndex)
-                                    }
-                                }
-                            },
+                        Surface(
+                            onClick = { jumpToCurrentConversation() },
                             shape = CircleShape,
-                            containerColor = ClawColors.SurfaceElevated,
-                            contentColor = ClawColors.TextPrimary,
+                            color = ClawColors.Primary,
+                            contentColor = ClawColors.OnPrimary,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, ClawColors.PrimaryBorder),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .padding(14.dp)
+                                .padding(end = 14.dp, bottom = 14.dp)
+                                .heightIn(min = 42.dp)
+                                .testTag("btn_jump_current_chat")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("最新消息", style = MaterialTheme.typography.labelMedium)
+                                Icon(
+                                    imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                                    contentDescription = null,
+                                    tint = ClawColors.OnPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "一键回到当前对话",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = ClawColors.OnPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }
@@ -1644,16 +1755,35 @@ private fun cleanDisplayProse(rawText: String): String {
     }
 }
 
+internal const val CHAT_STREAM_BOTTOM_ANCHOR_KEY = "chat_stream_bottom_anchor"
+
+private suspend fun LazyListState.scrollToBottomAnchor(messageCount: Int) {
+    if (messageCount <= 0) return
+    val anchorIdx = messageCount
+    scrollToItem(anchorIdx, 0)
+    if (canScrollForward) {
+        scrollToItem(anchorIdx, 100_000)
+    }
+}
+
 @Composable
 private fun MessageStreamList(
+    source: String = "antigravity",
     messages: List<ChatMessageUi>,
-    listState: androidx.compose.foundation.lazy.LazyListState,
+    listState: LazyListState,
     desktopOnline: Boolean,
     onCopyText: (String, String) -> Unit,
     onOpenFreeSelect: (String) -> Unit,
     onDirectFileDownload: (String, String) -> Unit,
 ) {
     if (messages.isEmpty()) {
+        val emptyNorm = normalizeClientSource(source)
+        val emptyTint = when {
+            emptyNorm == "antigravity" -> Color.Unspecified
+            emptyNorm == "codex" -> ClawColors.BadgeCodexText
+            ClawColors.isDark -> Color(0xFF6C8EFF)
+            else -> Color(0xFF4D6BFE)
+        }
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1661,10 +1791,12 @@ private fun MessageStreamList(
                 modifier = Modifier.padding(horizontal = 32.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.RocketLaunch,
+                    imageVector = clientBrandImageVector(emptyNorm),
                     contentDescription = null,
-                    tint = ClawColors.Accent,
-                    modifier = Modifier.size(28.dp)
+                    tint = emptyTint,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .testTag("chat_empty_brand_icon_$emptyNorm")
                 )
                 Text(
                     text = "项目工作区已就绪",
@@ -1684,9 +1816,16 @@ private fun MessageStreamList(
 
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(horizontal = ClawDimens.ScreenPadding, vertical = 14.dp),
+        contentPadding = PaddingValues(
+            start = ClawDimens.ScreenPadding,
+            end = ClawDimens.ScreenPadding,
+            top = 14.dp,
+            bottom = 4.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("chat_message_list")
     ) {
         itemsIndexed(messages, key = { idx, msg -> "msg-$idx-${msg.id}" }) { _, msg ->
             if (msg.role == "user") {
@@ -1706,6 +1845,14 @@ private fun MessageStreamList(
                     onDirectFileDownload = onDirectFileDownload
                 )
             }
+        }
+        item(key = CHAT_STREAM_BOTTOM_ANCHOR_KEY, contentType = "bottom_anchor") {
+            Spacer(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .testTag(CHAT_STREAM_BOTTOM_ANCHOR_KEY)
+            )
         }
     }
 }
@@ -2565,23 +2712,55 @@ private fun DiffCodeView(diffText: String) {
 
 @Composable
 fun SourceBadge(source: String) {
-    val isCodex = source.lowercase() == "codex"
-    val bg = if (isCodex) ClawColors.BadgeCodexBg else ClawColors.BadgeAgyBg
-    val border = if (isCodex) ClawColors.BadgeCodexBorder else ClawColors.BadgeAgyBorder
-    val fg = if (isCodex) ClawColors.BadgeCodexText else ClawColors.BadgeAgyText
-    val label = if (isCodex) "Codex" else "AGY"
+    val norm = normalizeClientSource(source)
+    val bg = when (norm) {
+        "codex" -> ClawColors.BadgeCodexBg
+        "dsh" -> ClawColors.BadgeDshBg
+        else -> ClawColors.BadgeAgyBg
+    }
+    val border = when (norm) {
+        "codex" -> ClawColors.BadgeCodexBorder
+        "dsh" -> ClawColors.BadgeDshBorder
+        else -> ClawColors.BadgeAgyBorder
+    }
+    val fg = when (norm) {
+        "codex" -> ClawColors.BadgeCodexText
+        "dsh" -> ClawColors.BadgeDshText
+        else -> ClawColors.BadgeAgyText
+    }
+    val label = when (norm) {
+        "codex" -> "Codex"
+        "dsh" -> "DSH"
+        else -> "AGY"
+    }
     Surface(
         color = bg,
         contentColor = fg,
         shape = ClawDimens.BadgeShape,
-        border = BorderStroke(1.dp, border)
+        border = BorderStroke(1.dp, border),
+        modifier = Modifier.testTag("source_badge_$norm")
     ) {
-        Text(
-            text = label,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+        ) {
+            ClientBrandIcon(
+                source = norm,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = fg,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 
@@ -2645,15 +2824,19 @@ private fun ModelPickerDialog(
     }
 
     val categories = remember(source) {
-        if (source == "codex") {
-            listOf(
+        when (source.lowercase()) {
+            "codex" -> listOf(
                 "ALL" to "全部",
                 "SOL" to "GPT-6 Sol",
                 "ASTRA" to "GPT-6 Astra",
                 "GPT5" to "GPT-5 系列"
             )
-        } else {
-            listOf(
+            "dsh" -> listOf(
+                "ALL" to "全部",
+                "DS_PRO" to "V4-Pro",
+                "DS_FLASH" to "V4.1-Flash"
+            )
+            else -> listOf(
                 "ALL" to "全部",
                 "CARBON" to "4 Carbon",
                 "NEON" to "4 Neon",
@@ -2667,6 +2850,8 @@ private fun ModelPickerDialog(
 
     val filtered = remember(availableModels, familyFilter) {
         when (familyFilter) {
+            "DS_PRO" -> availableModels.filter { it.label.contains("Pro", ignoreCase = true) || it.modelId.contains("pro", ignoreCase = true) }
+            "DS_FLASH" -> availableModels.filter { it.label.contains("Flash", ignoreCase = true) || it.modelId.contains("flash", ignoreCase = true) }
             "SOL" -> availableModels.filter { it.label.contains("Sol", ignoreCase = true) || it.modelId.contains("sol", ignoreCase = true) }
             "ASTRA" -> availableModels.filter { it.label.contains("Astra", ignoreCase = true) || it.modelId.contains("astra", ignoreCase = true) }
             "GPT5" -> availableModels.filter { it.label.contains("GPT-5", ignoreCase = true) || it.modelId.contains("gpt-5", ignoreCase = true) }

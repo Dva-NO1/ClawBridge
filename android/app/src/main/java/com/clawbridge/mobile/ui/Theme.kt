@@ -187,6 +187,9 @@ data class ClawPalette(
     val badgeAgyBg: Color,
     val badgeAgyBorder: Color,
     val badgeAgyText: Color,
+    val badgeDshBg: Color = Color(0xFF14284B),
+    val badgeDshBorder: Color = Color(0xFF3B6EF6),
+    val badgeDshText: Color = Color(0xFF93C5FD),
 ) {
     val primaryGradientBrush: Brush
         get() = Brush.horizontalGradient(listOf(heroGradientStart, heroGradientEnd))
@@ -307,6 +310,9 @@ data class ClawPalette(
             badgeAgyBg = Color(0xFF113231),
             badgeAgyBorder = Color(0xFF256B65),
             badgeAgyText = Color(0xFF6EE7B7),
+            badgeDshBg = Color(0xFF14284B),
+            badgeDshBorder = Color(0xFF3B6EF6),
+            badgeDshText = Color(0xFF93C5FD),
         )
 
         fun daylightBase() = ClawPalette(
@@ -356,6 +362,9 @@ data class ClawPalette(
             badgeAgyBg = Color(0xFFECFDF5),
             badgeAgyBorder = Color(0xFFA7F3D0),
             badgeAgyText = Color(0xFF047857),
+            badgeDshBg = Color(0xFFEFF6FF),
+            badgeDshBorder = Color(0xFF93C5FD),
+            badgeDshText = Color(0xFF1D4ED8),
         )
     }
 }
@@ -553,6 +562,10 @@ object ClawColors {
     val BadgeAgyBg: Color get() = activePalette.badgeAgyBg
     val BadgeAgyBorder: Color get() = activePalette.badgeAgyBorder
     val BadgeAgyText: Color get() = activePalette.badgeAgyText
+
+    val BadgeDshBg: Color get() = activePalette.badgeDshBg
+    val BadgeDshBorder: Color get() = activePalette.badgeDshBorder
+    val BadgeDshText: Color get() = activePalette.badgeDshText
 
     val PrimaryGradientBrush: Brush get() = activePalette.primaryGradientBrush
     val HealthyQuotaBrush: Brush get() = activePalette.healthyQuotaBrush

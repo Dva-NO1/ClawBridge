@@ -1,0 +1,2932 @@
+{
+  "schemaVersion": "1.3.0",
+  "protocolVersion": 1,
+  "alignmentSpecVersion": "v1.1",
+  "totalVectorCount": 163,
+  "constants": {
+    "version": 1,
+    "maxFrameBytes": 16777216,
+    "chunkRawBytes": 262144,
+    "maxUploadBytes": 67108864,
+    "wanPingIntervalMs": 25000,
+    "lanPingIntervalMs": 15000,
+    "quotaStaleThresholdMs": 900000,
+    "optimisticBubbleGuardMs": 45000,
+    "defaultRelayUrl": "wss://relay.example.com",
+    "relayUrlPlaceholder": "wss://relay.example.com",
+    "defaultLanPort": 18791,
+    "defaultDiscoveryUdpPort": 18792,
+    "lanDiscoverMagic": "CLAWBRIDGE_DISCOVER v1",
+    "defaultDndStart": "23:30",
+    "defaultDndEnd": "07:00"
+  },
+  "allMessageTypes": [
+    "hello",
+    "hello.ack",
+    "hello.error",
+    "auth",
+    "auth.ack",
+    "auth.error",
+    "pair.request",
+    "pair.result",
+    "pair.unpair",
+    "pair.unpaired",
+    "presence",
+    "desktop_offline",
+    "client.mode",
+    "ping",
+    "pong",
+    "session.list.get",
+    "session.list",
+    "session.open",
+    "session.stream",
+    "session.close",
+    "symbol.manifest.get",
+    "symbol.manifest.data",
+    "model.list.get",
+    "model.list",
+    "session.model.set",
+    "session.model.ack",
+    "chat.send",
+    "quick.command",
+    "chat.ack",
+    "project.create",
+    "project.create.ack",
+    "projects.config.get",
+    "projects.config.set",
+    "projects.config.data",
+    "quota.get",
+    "quota.data",
+    "metrics.get",
+    "metrics.data",
+    "artifact.get",
+    "file.download",
+    "artifact.data",
+    "artifact.chunk",
+    "upload.chunk",
+    "upload.complete",
+    "upload.ack",
+    "event.notify",
+    "approval.list.get",
+    "approval.list",
+    "approval.respond",
+    "approval.ack",
+    "approval.pending",
+    "ack",
+    "protocol.error"
+  ],
+  "positiveVectors": [
+    {
+      "id": "pos_01_hello_unpaired",
+      "specRef": "3.1#1",
+      "direction": "outbound",
+      "channel": "wan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "hello",
+        "reqId": "550e8400-e29b-41d4-a716-446655440001",
+        "ts": 1796375601000,
+        "payload": {
+          "role": "phone",
+          "deviceId": "test-ios-phone-0001",
+          "deviceToken": "",
+          "deviceName": "iPhone 16 Pro",
+          "appVersion": "2.3.2"
+        }
+      }
+    },
+    {
+      "id": "pos_02_hello_paired",
+      "specRef": "3.1#1",
+      "direction": "outbound",
+      "channel": "wan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "hello",
+        "reqId": "550e8400-e29b-41d4-a716-446655440002",
+        "ts": 1796375602000,
+        "payload": {
+          "role": "phone",
+          "deviceId": "test-ios-phone-0001",
+          "deviceToken": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+          "deviceName": "iPhone 16 Pro",
+          "appVersion": "2.3.2"
+        }
+      }
+    },
+    {
+      "id": "pos_03_hello_ack_unpaired",
+      "specRef": "3.1#2",
+      "direction": "inbound",
+      "channel": "wan",
+      "expectedShouldSendClientMode": false,
+      "envelope": {
+        "v": 1,
+        "type": "hello.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440003",
+        "ts": 1796375603000,
+        "payload": {
+          "role": "phone",
+          "deviceId": "test-ios-phone-0001",
+          "paired": false,
+          "peerOnline": false
+        }
+      }
+    },
+    {
+      "id": "pos_04_hello_ack_paired_bridge_offline",
+      "specRef": "3.1#2+3.4#4",
+      "direction": "inbound",
+      "channel": "wan",
+      "expectedShouldSendClientMode": false,
+      "envelope": {
+        "v": 1,
+        "type": "hello.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440004",
+        "ts": 1796375604000,
+        "payload": {
+          "role": "phone",
+          "deviceId": "test-ios-phone-0001",
+          "paired": true,
+          "pairId": "pair-uuid-0001",
+          "peerDeviceId": "test-ios-bridge-0001",
+          "peerOnline": false
+        }
+      }
+    },
+    {
+      "id": "pos_05_hello_ack_paired_bridge_online",
+      "specRef": "3.1#2+3.4#4",
+      "direction": "inbound",
+      "channel": "wan",
+      "expectedShouldSendClientMode": true,
+      "envelope": {
+        "v": 1,
+        "type": "hello.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440005",
+        "ts": 1796375605000,
+        "payload": {
+          "role": "phone",
+          "deviceId": "test-ios-phone-0001",
+          "paired": true,
+          "pairId": "pair-uuid-0001",
+          "peerDeviceId": "test-ios-bridge-0001",
+          "peerOnline": true
+        }
+      }
+    },
+    {
+      "id": "pos_06_hello_error_invalid_token",
+      "specRef": "3.1#3",
+      "direction": "inbound",
+      "channel": "wan",
+      "envelope": {
+        "v": 1,
+        "type": "hello.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440006",
+        "ts": 1796375606000,
+        "payload": {
+          "code": "invalid_token",
+          "message": "Invalid phone deviceToken"
+        }
+      }
+    },
+    {
+      "id": "pos_07_auth_lan",
+      "specRef": "3.1#4",
+      "direction": "outbound",
+      "channel": "lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "auth",
+        "reqId": "550e8400-e29b-41d4-a716-446655440007",
+        "ts": 1796375607000,
+        "payload": {
+          "deviceId": "test-ios-phone-0001",
+          "lanToken": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f",
+          "deviceName": "iPhone 16 Pro",
+          "mode": "lan"
+        }
+      }
+    },
+    {
+      "id": "pos_08_auth_ack_lan",
+      "specRef": "3.1#5+3.4#4",
+      "direction": "inbound",
+      "channel": "lan",
+      "envelope": {
+        "v": 1,
+        "type": "auth.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440008",
+        "ts": 1796375608000,
+        "payload": {
+          "ok": true,
+          "paired": true,
+          "peerOnline": true,
+          "bridgeDeviceId": "test-ios-bridge-0001",
+          "bridgeDeviceName": "WIN-TEST-BRIDGE"
+        }
+      }
+    },
+    {
+      "id": "pos_09_auth_error_invalid_lan_token",
+      "specRef": "3.1#6",
+      "direction": "inbound",
+      "channel": "lan",
+      "envelope": {
+        "v": 1,
+        "type": "auth.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440009",
+        "ts": 1796375609000,
+        "payload": {
+          "ok": false,
+          "code": "invalid_lan_token",
+          "message": "内网凭证无效或已解除绑定，请重新输入桌面端 6 位内网配对码"
+        }
+      }
+    },
+    {
+      "id": "pos_10_pair_request_wan",
+      "specRef": "3.1#7",
+      "direction": "outbound",
+      "channel": "wan",
+      "strictOutboundKeys": true,
+      "forbiddenPayloadKeys": [
+        "deviceId"
+      ],
+      "envelope": {
+        "v": 1,
+        "type": "pair.request",
+        "reqId": "550e8400-e29b-41d4-a716-446655440010",
+        "ts": 1796375610000,
+        "payload": {
+          "code": "805377",
+          "deviceName": "iPhone 16 Pro"
+        }
+      }
+    },
+    {
+      "id": "pos_11_pair_request_lan",
+      "specRef": "3.1#7",
+      "direction": "outbound",
+      "channel": "lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "pair.request",
+        "reqId": "550e8400-e29b-41d4-a716-446655440011",
+        "ts": 1796375611000,
+        "payload": {
+          "code": "492816",
+          "deviceId": "test-ios-phone-0001",
+          "deviceName": "iPhone 16 Pro"
+        }
+      }
+    },
+    {
+      "id": "pos_12_pair_result_wan_success",
+      "specRef": "3.1#8",
+      "direction": "inbound",
+      "channel": "wan",
+      "envelope": {
+        "v": 1,
+        "type": "pair.result",
+        "reqId": "550e8400-e29b-41d4-a716-446655440012",
+        "ts": 1796375612000,
+        "payload": {
+          "success": true,
+          "pairId": "pair-uuid-0001",
+          "bridgeDeviceId": "test-ios-bridge-0001",
+          "deviceToken": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+          "bridgeOnline": true
+        }
+      }
+    },
+    {
+      "id": "pos_13_pair_result_lan_success",
+      "specRef": "3.1#8",
+      "direction": "inbound",
+      "channel": "lan",
+      "envelope": {
+        "v": 1,
+        "type": "pair.result",
+        "reqId": "550e8400-e29b-41d4-a716-446655440013",
+        "ts": 1796375613000,
+        "payload": {
+          "success": true,
+          "lanToken": "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f",
+          "bridgeDeviceId": "test-ios-bridge-0001",
+          "bridgeDeviceName": "WIN-TEST-BRIDGE",
+          "bridgeOnline": true
+        }
+      }
+    },
+    {
+      "id": "pos_14_pair_unpair",
+      "specRef": "3.1#9",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "pair.unpair",
+        "reqId": "550e8400-e29b-41d4-a716-446655440014",
+        "ts": 1796375614000,
+        "payload": {}
+      }
+    },
+    {
+      "id": "pos_15_pair_unpaired",
+      "specRef": "3.1#10",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "pair.unpaired",
+        "reqId": "550e8400-e29b-41d4-a716-446655440015",
+        "ts": 1796375615000,
+        "payload": {
+          "ok": true,
+          "reason": "peer_unpaired"
+        }
+      }
+    },
+    {
+      "id": "pos_16_presence_online",
+      "specRef": "3.1#11",
+      "direction": "inbound",
+      "channel": "wan",
+      "envelope": {
+        "v": 1,
+        "type": "presence",
+        "reqId": "550e8400-e29b-41d4-a716-446655440016",
+        "ts": 1796375616000,
+        "payload": {
+          "peer": "bridge",
+          "peerDeviceId": "test-ios-bridge-0001",
+          "online": true,
+          "ts": 1796375616000
+        }
+      }
+    },
+    {
+      "id": "pos_17_desktop_offline",
+      "specRef": "3.1#12",
+      "direction": "inbound",
+      "channel": "wan",
+      "envelope": {
+        "v": 1,
+        "type": "desktop_offline",
+        "reqId": "550e8400-e29b-41d4-a716-446655440017",
+        "ts": 1796375617000,
+        "payload": {
+          "reason": "bridge_offline",
+          "requestType": "session.list.get",
+          "message": "桌面桥当前不在线"
+        }
+      }
+    },
+    {
+      "id": "pos_18_client_mode_wan",
+      "specRef": "3.1#13",
+      "direction": "outbound",
+      "channel": "wan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "client.mode",
+        "reqId": "550e8400-e29b-41d4-a716-446655440018",
+        "ts": 1796375618000,
+        "payload": {
+          "mode": "wan"
+        }
+      }
+    },
+    {
+      "id": "pos_19_client_mode_lan",
+      "specRef": "3.1#13",
+      "direction": "outbound",
+      "channel": "lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "client.mode",
+        "reqId": "550e8400-e29b-41d4-a716-446655440019",
+        "ts": 1796375619000,
+        "payload": {
+          "mode": "lan"
+        }
+      }
+    },
+    {
+      "id": "pos_20_ping",
+      "specRef": "3.1#14",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "ping",
+        "reqId": "550e8400-e29b-41d4-a716-446655440020",
+        "ts": 1796375620000,
+        "payload": {}
+      }
+    },
+    {
+      "id": "pos_21_pong",
+      "specRef": "3.1#15",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "pong",
+        "reqId": "550e8400-e29b-41d4-a716-446655440021",
+        "ts": 1796375621000,
+        "payload": {
+          "clientTs": 1796375620000,
+          "serverTs": 1796375620018,
+          "peerOnline": true
+        }
+      }
+    },
+    {
+      "id": "pos_22_session_list_get",
+      "specRef": "3.2#16",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "session.list.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440022",
+        "ts": 1796375622000,
+        "payload": {}
+      }
+    },
+    {
+      "id": "pos_23_session_list_three_engines",
+      "specRef": "3.2#17",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.list",
+        "reqId": "550e8400-e29b-41d4-a716-446655440023",
+        "ts": 1796375623000,
+        "payload": {
+          "sessions": [
+            {
+              "id": "sess-agy-001",
+              "source": "antigravity",
+              "title": "ClawBridge iOS 协议层对齐",
+              "project": "mobile-workspace",
+              "workspacePath": "c:/Users/DevUser/Desktop/mobile-workspace",
+              "preview": "已完成 36 类协议模型校验",
+              "status": "running",
+              "stepCount": 18,
+              "subagentCount": 2,
+              "runningSubagentCount": 1,
+              "updatedAt": 1796375595000,
+              "currentModelId": "gemini-3.1-pro",
+              "currentModelLabel": "Gemini 3.1 Pro"
+            },
+            {
+              "id": "sess-codex-002",
+              "source": "codex",
+              "title": "Codex 线程联调",
+              "project": "clawbridge-ios",
+              "workspacePath": "c:/Users/DevUser/Desktop/clawbridge-ios",
+              "preview": "All unit tests passed",
+              "status": "done",
+              "stepCount": 9,
+              "subagentCount": 0,
+              "runningSubagentCount": 0,
+              "updatedAt": 1796375575000,
+              "currentModelId": "gpt-5.4-codex",
+              "currentModelLabel": "GPT-5.4 Codex"
+            },
+            {
+              "id": "sess-dsh-003",
+              "source": "dsh",
+              "title": "DSH 深度推理任务",
+              "project": "mobile-workspace",
+              "workspacePath": "c:/Users/DevUser/Desktop/mobile-workspace",
+              "preview": "等待工具确认",
+              "status": "waiting_approval",
+              "stepCount": 6,
+              "subagentCount": 0,
+              "runningSubagentCount": 0,
+              "updatedAt": 1796375588000
+            }
+          ],
+          "cdpAvailable": true,
+          "cdpNote": "CDP port 9222 connected",
+          "ts": 1796375623000
+        }
+      }
+    },
+    {
+      "id": "pos_24_session_open",
+      "specRef": "3.2#18",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "session.open",
+        "reqId": "550e8400-e29b-41d4-a716-446655440024",
+        "ts": 1796375624000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "source": "antigravity"
+        }
+      }
+    },
+    {
+      "id": "pos_25_session_stream_snapshot",
+      "specRef": "3.2#19",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.stream",
+        "reqId": "550e8400-e29b-41d4-a716-446655440025",
+        "ts": 1796375625000,
+        "payload": {
+          "ok": true,
+          "mode": "snapshot",
+          "session": {
+            "id": "sess-agy-001",
+            "source": "antigravity",
+            "title": "ClawBridge iOS 协议层对齐",
+            "project": "mobile-workspace",
+            "workspacePath": "c:/Users/DevUser/Desktop/mobile-workspace",
+            "preview": "已完成 36 类协议模型校验",
+            "status": "running",
+            "stepCount": 18,
+            "subagentCount": 2,
+            "runningSubagentCount": 1,
+            "updatedAt": 1796375595000,
+            "currentModelId": "gemini-3.1-pro",
+            "currentModelLabel": "Gemini 3.1 Pro",
+            "cdpAvailable": true
+          },
+          "availableModels": [
+            {
+              "modelId": "gemini-3.1-pro",
+              "label": "Gemini 3.1 Pro",
+              "source": "antigravity",
+              "tag": "PRO",
+              "description": "主力推理与编码模型",
+              "remainingPercent": 88
+            }
+          ],
+          "messages": [
+            {
+              "id": "msg-u-1",
+              "role": "user",
+              "text": "请实现 iOS 协议层模型",
+              "thinkingSummary": "",
+              "toolSteps": [],
+              "status": "done",
+              "ts": 1796375590000
+            },
+            {
+              "id": "msg-a-1",
+              "role": "agent",
+              "text": "已完成 `ClawBridgeProtocol` 结构体定义。",
+              "thinkingSummary": "核对对齐表第 3 章全部 36 类消息字段",
+              "toolSteps": [
+                "Read IOS_PROTOCOL_AND_FEATURE_ALIGNMENT.md",
+                "Write RelayEnvelope.swift"
+              ],
+              "status": "done",
+              "ts": 1796375595000
+            }
+          ],
+          "subagents": [
+            {
+              "id": "sub-01",
+              "agentName": "verifier-proto",
+              "role": "audit",
+              "status": "running",
+              "stepCount": 4,
+              "preview": "正在校验黄金向量",
+              "updatedAt": 1796375598000
+            }
+          ],
+          "artifacts": [
+            {
+              "artifactId": "art-diff-01",
+              "name": "RelayEnvelope.swift",
+              "kind": "diff",
+              "mimeType": "text/x-diff",
+              "sizeBytes": 2048,
+              "updatedAt": 1796375597000,
+              "addLines": 64,
+              "delLines": 0,
+              "filePath": "ios/Sources/ClawBridgeProtocol/RelayEnvelope.swift"
+            }
+          ],
+          "ts": 1796375625000
+        }
+      }
+    },
+    {
+      "id": "pos_26_session_stream_live_tail",
+      "specRef": "3.2#19",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.stream",
+        "reqId": "550e8400-e29b-41d4-a716-446655440026",
+        "ts": 1796375626000,
+        "payload": {
+          "mode": "live_tail",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "liveMessage": {
+            "id": "cdp-live-tail",
+            "role": "agent",
+            "text": "正在执行跨端测试向量校验...",
+            "thinkingSummary": "Worked for 4s",
+            "toolSteps": [
+              "Run vector check"
+            ],
+            "status": "streaming",
+            "ts": 1796375626000
+          }
+        }
+      }
+    },
+    {
+      "id": "pos_27_session_stream_sparse_error",
+      "specRef": "3.2#19+3.4#3",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.stream",
+        "reqId": "550e8400-e29b-41d4-a716-446655440027",
+        "ts": 1796375627000,
+        "payload": {
+          "ok": false,
+          "error": "Missing sessionId"
+        }
+      }
+    },
+    {
+      "id": "pos_28_session_close",
+      "specRef": "3.2#20",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "session.close",
+        "reqId": "550e8400-e29b-41d4-a716-446655440028",
+        "ts": 1796375628000,
+        "payload": {}
+      }
+    },
+    {
+      "id": "pos_29_model_list_get",
+      "specRef": "3.2#21",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "model.list.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440029",
+        "ts": 1796375629000,
+        "payload": {
+          "force": true
+        }
+      }
+    },
+    {
+      "id": "pos_30_model_list",
+      "specRef": "3.2#22",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "model.list",
+        "reqId": "550e8400-e29b-41d4-a716-446655440030",
+        "ts": 1796375630000,
+        "payload": {
+          "ok": true,
+          "antigravityModels": [
+            {
+              "modelId": "gemini-3.1-pro",
+              "label": "Gemini 3.1 Pro",
+              "source": "antigravity",
+              "tag": "RECOMMENDED",
+              "description": "Google AI Ultra 旗舰",
+              "remainingPercent": 91
+            }
+          ],
+          "codexModels": [
+            {
+              "modelId": "gpt-5.4-codex",
+              "label": "GPT-5.4 Codex",
+              "source": "codex",
+              "tag": "CODEX",
+              "description": "OpenAI Codex",
+              "remainingPercent": null
+            }
+          ],
+          "dshModels": [
+            {
+              "modelId": "deepseek-reasoner",
+              "label": "DeepSeek Reasoner",
+              "source": "dsh"
+            }
+          ],
+          "defaultAntigravityModelId": "gemini-3.1-pro"
+        }
+      }
+    },
+    {
+      "id": "pos_31_session_model_set",
+      "specRef": "3.2#23",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "session.model.set",
+        "reqId": "550e8400-e29b-41d4-a716-446655440031",
+        "ts": 1796375631000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "modelId": "claude-sonnet-4.6",
+          "modelLabel": "Claude Sonnet 4.6"
+        }
+      }
+    },
+    {
+      "id": "pos_32_session_model_ack",
+      "specRef": "3.2#24",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.model.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440032",
+        "ts": 1796375632000,
+        "payload": {
+          "ok": true,
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "currentModelId": "claude-sonnet-4.6",
+          "currentModelLabel": "Claude Sonnet 4.6"
+        }
+      }
+    },
+    {
+      "id": "pos_33_chat_send",
+      "specRef": "3.2#25",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "chat.send",
+        "reqId": "550e8400-e29b-41d4-a716-446655440033",
+        "ts": 1796375633000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "text": "请继续运行单元测试并汇报结果",
+          "modelId": "gemini-3.1-pro"
+        }
+      }
+    },
+    {
+      "id": "pos_34_quick_command_without_text",
+      "specRef": "3.2#26+3.4#3",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "quick.command",
+        "reqId": "550e8400-e29b-41d4-a716-446655440034",
+        "ts": 1796375634000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "commandKey": "continue",
+          "modelId": "gemini-3.1-pro"
+        }
+      }
+    },
+    {
+      "id": "pos_35_quick_command_with_text",
+      "specRef": "3.2#26+3.4#3",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "quick.command",
+        "reqId": "550e8400-e29b-41d4-a716-446655440035",
+        "ts": 1796375635000,
+        "payload": {
+          "sessionId": "sess-codex-002",
+          "source": "codex",
+          "commandKey": "report_progress",
+          "text": "请先简要汇报当前已完成进度、正在执行的任务与下一步计划。"
+        }
+      }
+    },
+    {
+      "id": "pos_36_chat_ack_forked_continuation",
+      "specRef": "3.2#27",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "chat.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440036",
+        "ts": 1796375636000,
+        "payload": {
+          "ok": true,
+          "sessionId": "sess-codex-002",
+          "effectiveSessionId": "sess-codex-002-fork",
+          "forked": true,
+          "message": "原会话正被电脑 Codex 锁定，已自动无损续接并送达",
+          "source": "codex",
+          "sentText": "请继续执行",
+          "appliedModelId": "gpt-5.4-codex"
+        }
+      }
+    },
+    {
+      "id": "pos_37_project_create",
+      "specRef": "3.2#28a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "project.create",
+        "reqId": "550e8400-e29b-41d4-a716-446655440037",
+        "ts": 1796375637000,
+        "payload": {
+          "projectName": "ClawBridgeIOSDemo",
+          "source": "antigravity",
+          "modelId": "gemini-3.1-pro",
+          "modelLabel": "Gemini 3.1 Pro",
+          "initialPrompt": "初始化 Swift Package 目录结构"
+        }
+      }
+    },
+    {
+      "id": "pos_38_project_create_ack",
+      "specRef": "3.2#28b",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "project.create.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440038",
+        "ts": 1796375638000,
+        "payload": {
+          "ok": true,
+          "session": {
+            "id": "sess-agy-001",
+            "source": "antigravity",
+            "title": "ClawBridge iOS 协议层对齐",
+            "project": "mobile-workspace",
+            "workspacePath": "c:/Users/DevUser/Desktop/mobile-workspace",
+            "preview": "已完成 36 类协议模型校验",
+            "status": "running",
+            "stepCount": 18,
+            "subagentCount": 2,
+            "runningSubagentCount": 1,
+            "updatedAt": 1796375595000,
+            "currentModelId": "gemini-3.1-pro",
+            "currentModelLabel": "Gemini 3.1 Pro"
+          },
+          "workspacePath": "c:/Users/DevUser/Desktop/ClawBridgeIOSDemo",
+          "projectName": "ClawBridgeIOSDemo",
+          "source": "antigravity"
+        }
+      }
+    },
+    {
+      "id": "pos_39_projects_config_get",
+      "specRef": "3.3#29a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "projects.config.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440039",
+        "ts": 1796375639000,
+        "payload": {}
+      }
+    },
+    {
+      "id": "pos_40_projects_config_set",
+      "specRef": "3.3#29b",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "projects.config.set",
+        "reqId": "550e8400-e29b-41d4-a716-446655440040",
+        "ts": 1796375640000,
+        "payload": {
+          "projectsRootDir": "D:/Projects",
+          "resetDefault": false
+        }
+      }
+    },
+    {
+      "id": "pos_41_projects_config_data",
+      "specRef": "3.3#29c",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "projects.config.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440041",
+        "ts": 1796375641000,
+        "payload": {
+          "ok": true,
+          "updated": true,
+          "projectsRootDir": "D:/Projects",
+          "defaultDesktopDir": "C:/Users/DevUser/Desktop",
+          "message": "默认项目工作目录已更新为：D:/Projects"
+        }
+      }
+    },
+    {
+      "id": "pos_42_quota_get",
+      "specRef": "3.3#30a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "quota.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440042",
+        "ts": 1796375642000,
+        "payload": {
+          "force": false
+        }
+      }
+    },
+    {
+      "id": "pos_43_quota_data_four_pools",
+      "specRef": "3.3#30b+3.4#5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "quota.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440043",
+        "ts": 1796375643000,
+        "payload": {
+          "available": true,
+          "planName": "Google AI Ultra",
+          "tierCode": "ULTRA",
+          "fetchedAt": 1796375640000,
+          "fromCache": false,
+          "isStale": false,
+          "gemini": {
+            "title": "Gemini 旗舰池",
+            "description": "Gemini 3.1 Pro / Flash",
+            "window5h": {
+              "bucketId": "gemini-5h",
+              "window": "5h",
+              "remainingPercent": 92,
+              "usedPercent": 8,
+              "remainingFraction": 0.92,
+              "resetAt": 1796390000000,
+              "resetTimeIso": "2026-12-04T13:30:00.000Z"
+            },
+            "window7d": {
+              "bucketId": "gemini-7d",
+              "window": "7d",
+              "remainingPercent": 84,
+              "usedPercent": 16,
+              "remainingFraction": 0.84,
+              "resetAt": 1796875600000
+            }
+          },
+          "claudeGpt": {
+            "title": "Claude / GPT 附赠池",
+            "description": "Sonnet / Opus",
+            "window5h": {
+              "bucketId": "claude-5h",
+              "window": "5h",
+              "remainingPercent": 76,
+              "usedPercent": 24,
+              "remainingFraction": 0.76,
+              "resetAt": 1796386400000
+            },
+            "window7d": null
+          },
+          "codexOpenAi": {
+            "available": true,
+            "planName": "ChatGPT Pro",
+            "planType": "pro",
+            "fetchedAt": 1796375640000,
+            "resetCreditsCount": 3,
+            "window5h": {
+              "bucketId": "codex-5h",
+              "window": "5h",
+              "remainingPercent": 89,
+              "usedPercent": 11,
+              "remainingFraction": 0.89,
+              "resetAt": 1796387600000
+            },
+            "window7d": {
+              "bucketId": "codex-7d",
+              "window": "7d",
+              "remainingPercent": 94,
+              "usedPercent": 6,
+              "remainingFraction": 0.94,
+              "resetAt": 1796795600000
+            }
+          },
+          "dshQuota": {
+            "available": true,
+            "pausedBySafetyGate": false,
+            "planName": "DeepSeek Harness",
+            "accountLabel": "dev@example.org",
+            "cnyBalance": "128.50",
+            "usdBalance": "18.00",
+            "bonusBalance": "¥20.00",
+            "fetchedAt": 1796375640000
+          }
+        }
+      }
+    },
+    {
+      "id": "pos_44_metrics_get",
+      "specRef": "3.3#31a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "metrics.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440044",
+        "ts": 1796375644000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "source": "antigravity"
+        }
+      }
+    },
+    {
+      "id": "pos_45_metrics_data_full_34_keys",
+      "specRef": "3.3#31b+3.4#5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "metrics.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440045",
+        "ts": 1796375645000,
+        "payload": {
+          "ok": true,
+          "enabled": true,
+          "available": true,
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "model": "Gemini 3.1 Pro",
+          "modelId": "gemini-3.1-pro",
+          "state": "generating",
+          "dataSource": "agy_hub",
+          "ttftMs": 420,
+          "ttftEstimated": false,
+          "decodeTps": 68.4,
+          "decodeTpsEstimated": false,
+          "e2eTps": 59.2,
+          "e2eTpsEstimated": false,
+          "tpsWindowSec": 3,
+          "outputTokens": 1840,
+          "outputTokensEstimated": false,
+          "thinkingTokens": 640,
+          "responseTokens": 1200,
+          "contextUsed": 48200,
+          "contextMax": 256000,
+          "contextPhysicalMax": 1048576,
+          "contextPct": 18.8,
+          "cacheHitPct": 86.5,
+          "estCostReply": 0.0284,
+          "estCostSession": 0.1942,
+          "costEstimated": false,
+          "priceDefaulted": false,
+          "pricingLabel": "Gemini 3.1 Pro",
+          "pricingUpdatedAt": "2026-11-26",
+          "replyTurns": 1,
+          "sessionTurns": 7,
+          "ts": 1796375645000
+        }
+      }
+    },
+    {
+      "id": "pos_46_metrics_data_sparse_disabled",
+      "specRef": "3.3#31b+3.4#5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "metrics.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440046",
+        "ts": 1796375646000,
+        "payload": {
+          "ok": true,
+          "enabled": false,
+          "sessionId": "sess-codex-002",
+          "source": "codex",
+          "ts": 1796375646000
+        }
+      }
+    },
+    {
+      "id": "pos_47_artifact_get_preview",
+      "specRef": "3.3#32a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "artifact.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440047",
+        "ts": 1796375647000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-diff-01",
+          "mode": "preview"
+        }
+      }
+    },
+    {
+      "id": "pos_48_artifact_get_download",
+      "specRef": "3.3#32a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "artifact.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440048",
+        "ts": 1796375648000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-diff-01",
+          "mode": "download"
+        }
+      }
+    },
+    {
+      "id": "pos_49_file_download",
+      "specRef": "3.3#32b",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "file.download",
+        "reqId": "550e8400-e29b-41d4-a716-446655440049",
+        "ts": 1796375649000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "filePath": "c:/Users/DevUser/Desktop/mobile-workspace/docs/IOS_PROTOCOL_AND_FEATURE_ALIGNMENT.md"
+        }
+      }
+    },
+    {
+      "id": "pos_50_artifact_data_diff_can_download_file",
+      "specRef": "3.3#32c+3.4#1",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "expectedCanDownload": false,
+      "envelope": {
+        "v": 1,
+        "type": "artifact.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440050",
+        "ts": 1796375650000,
+        "payload": {
+          "ok": true,
+          "mode": "preview",
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-diff-01",
+          "name": "RelayEnvelope.swift",
+          "kind": "diff",
+          "mimeType": "text/x-diff",
+          "filePath": "ios/Sources/ClawBridgeProtocol/RelayEnvelope.swift",
+          "addLines": 64,
+          "delLines": 0,
+          "textContent": "@@ -0,0 +1,64 @@\n+public struct RelayEnvelope...",
+          "canDownloadFile": false
+        }
+      }
+    },
+    {
+      "id": "pos_51_artifact_data_image_preview",
+      "specRef": "3.3#32c",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "expectedCanDownload": true,
+      "envelope": {
+        "v": 1,
+        "type": "artifact.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440051",
+        "ts": 1796375651000,
+        "payload": {
+          "ok": true,
+          "mode": "preview",
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-img-01",
+          "name": "preview.png",
+          "kind": "image",
+          "mimeType": "image/png",
+          "sizeBytes": 68,
+          "base64Data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        }
+      }
+    },
+    {
+      "id": "pos_52_artifact_chunk",
+      "specRef": "3.3#32d",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "artifact.chunk",
+        "reqId": "550e8400-e29b-41d4-a716-446655440052",
+        "ts": 1796375652000,
+        "payload": {
+          "ok": true,
+          "transferId": "xfer-0001",
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-file-01",
+          "name": "report.md",
+          "mimeType": "text/markdown",
+          "sizeBytes": 17,
+          "chunkIndex": 0,
+          "totalChunks": 1,
+          "base64Chunk": "IyBDbGF3QnJpZGdlIGlPUwo="
+        }
+      }
+    },
+    {
+      "id": "pos_53_upload_chunk",
+      "specRef": "3.3#33a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "upload.chunk",
+        "reqId": "550e8400-e29b-41d4-a716-446655440053",
+        "ts": 1796375653000,
+        "payload": {
+          "uploadId": "up-0001",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "fileName": "screenshot.png",
+          "mimeType": "image/png",
+          "chunkIndex": 0,
+          "totalChunks": 1,
+          "base64Chunk": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        }
+      }
+    },
+    {
+      "id": "pos_54_upload_complete_deliver_to_chat",
+      "specRef": "3.3#33b",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "upload.complete",
+        "reqId": "550e8400-e29b-41d4-a716-446655440054",
+        "ts": 1796375654000,
+        "payload": {
+          "uploadId": "up-0001",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "deliverToChat": true,
+          "promptText": "请检查这张截图的布局边距",
+          "modelId": "gemini-3.1-pro"
+        }
+      }
+    },
+    {
+      "id": "pos_55_upload_complete_save_only",
+      "specRef": "3.3#33b",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "upload.complete",
+        "reqId": "550e8400-e29b-41d4-a716-446655440055",
+        "ts": 1796375655000,
+        "payload": {
+          "uploadId": "up-0002",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "deliverToChat": false,
+          "promptText": ""
+        }
+      }
+    },
+    {
+      "id": "pos_56_upload_ack",
+      "specRef": "3.3#33c",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "upload.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440056",
+        "ts": 1796375656000,
+        "payload": {
+          "ok": true,
+          "uploadId": "up-0001",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "fileName": "screenshot.png",
+          "savedPath": "c:/Users/DevUser/Desktop/mobile-workspace/手机上传/screenshot.png",
+          "deliveredToChat": true
+        }
+      }
+    },
+    {
+      "id": "pos_57_event_notify_approval_high",
+      "specRef": "3.3#34",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "expectedRiskLevel": "high",
+      "envelope": {
+        "v": 1,
+        "type": "event.notify",
+        "reqId": "550e8400-e29b-41d4-a716-446655440057",
+        "ts": 1796375657000,
+        "payload": {
+          "notifyId": "notif-0001",
+          "seq": 1,
+          "category": "approval.pending",
+          "title": "⚠️ 高风险操作待确认 · mobile-workspace",
+          "body": "请求执行: powershell -File cleanup.ps1 && rm -rf ./tmp",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "project": "mobile-workspace",
+          "riskLevel": "high",
+          "approvalId": "appr-high-0001",
+          "commandPreview": "powershell -File cleanup.ps1 && rm -rf ./tmp",
+          "ts": 1796375657000
+        }
+      }
+    },
+    {
+      "id": "pos_58_event_notify_task_done_explicit_nulls",
+      "specRef": "3.3#34+3.4#5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "event.notify",
+        "reqId": "550e8400-e29b-41d4-a716-446655440058",
+        "ts": 1796375658000,
+        "payload": {
+          "notifyId": "notif-0002",
+          "seq": 2,
+          "category": "task.done",
+          "title": "✅ 任务已完成 · mobile-workspace (AGY)",
+          "body": "「ClawBridge iOS 协议层对齐」：全部单测通过",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "project": "mobile-workspace",
+          "riskLevel": null,
+          "approvalId": null,
+          "commandPreview": null,
+          "ts": 1796375658000
+        }
+      }
+    },
+    {
+      "id": "pos_59_event_notify_assistant_persona",
+      "specRef": "3.3#34+3.4#5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "event.notify",
+        "reqId": "550e8400-e29b-41d4-a716-446655440059",
+        "ts": 1796375659000,
+        "payload": {
+          "notifyId": "notif-0003",
+          "seq": 3,
+          "category": "assistant.persona",
+          "title": "早间工作区摘要",
+          "body": "当前 2 个进行中会话，Gemini 额度剩余 92%",
+          "sessionId": "",
+          "source": "antigravity",
+          "project": "",
+          "riskLevel": null,
+          "approvalId": null,
+          "commandPreview": null,
+          "ts": 1796375659000
+        }
+      }
+    },
+    {
+      "id": "pos_60_approval_pending_standalone",
+      "specRef": "3.3#37+3.4#2",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "expectedRiskLevel": "low",
+      "envelope": {
+        "v": 1,
+        "type": "approval.pending",
+        "reqId": "550e8400-e29b-41d4-a716-446655440060",
+        "ts": 1796375660000,
+        "payload": {
+          "approvalId": "appr-low-0002",
+          "sessionId": "sess-codex-002",
+          "source": "codex",
+          "project": "clawbridge-ios",
+          "title": "⏳ Codex 待确认操作 · clawbridge-ios",
+          "commandPreview": "git diff --stat && npm test",
+          "riskLevel": "low",
+          "ts": 1796375660000
+        }
+      }
+    },
+    {
+      "id": "pos_61_approval_list_get",
+      "specRef": "3.3#35a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "approval.list.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440061",
+        "ts": 1796375661000,
+        "payload": {}
+      }
+    },
+    {
+      "id": "pos_62_approval_list_created_at_only",
+      "specRef": "3.3#35b+3.4#2",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "expectedResolvedTs": 1796375657000,
+      "envelope": {
+        "v": 1,
+        "type": "approval.list",
+        "reqId": "550e8400-e29b-41d4-a716-446655440062",
+        "ts": 1796375662000,
+        "payload": {
+          "approvals": [
+            {
+              "approvalId": "appr-high-0001",
+              "sessionId": "sess-agy-001",
+              "source": "antigravity",
+              "project": "mobile-workspace",
+              "title": "⚠️ 高风险操作待确认 · mobile-workspace",
+              "commandPreview": "powershell -File cleanup.ps1 && rm -rf ./tmp",
+              "riskLevel": "high",
+              "createdAt": 1796375657000
+            },
+            {
+              "approvalId": "appr-low-0002",
+              "sessionId": "sess-codex-002",
+              "source": "codex",
+              "project": "clawbridge-ios",
+              "title": "⏳ Codex 待确认操作 · clawbridge-ios",
+              "commandPreview": "git diff --stat && npm test",
+              "riskLevel": "low",
+              "createdAt": 1796375660000
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pos_63_approval_respond_high_verified",
+      "specRef": "3.3#36a",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "approval.respond",
+        "reqId": "550e8400-e29b-41d4-a716-446655440063",
+        "ts": 1796375663000,
+        "payload": {
+          "approvalId": "appr-high-0001",
+          "sessionId": "sess-agy-001",
+          "decision": "approve",
+          "pinVerified": true
+        }
+      }
+    },
+    {
+      "id": "pos_64_approval_ack_approved",
+      "specRef": "3.3#36b",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "approval.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440064",
+        "ts": 1796375664000,
+        "payload": {
+          "ok": true,
+          "approvalId": "appr-high-0001",
+          "sessionId": "sess-agy-001",
+          "decision": "approve",
+          "executedVia": "cdp_xpath"
+        }
+      }
+    },
+    {
+      "id": "pos_65_generic_ack",
+      "specRef": "3.3#ack",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440065",
+        "ts": 1796375665000,
+        "payload": {
+          "ok": true,
+          "mode": "lan"
+        }
+      }
+    },
+    {
+      "id": "pos_66_protocol_error_inbound",
+      "specRef": "3.3#protocol.error",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "protocol.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440066",
+        "ts": 1796375666000,
+        "payload": {
+          "code": "handler_error",
+          "message": "Simulated non-fatal router error"
+        }
+      }
+    },
+    {
+      "id": "pos_r2_67_session_stream_markdown_quotes_emoji_long_thinking",
+      "specRef": "3.2#19+Round2#1",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.stream",
+        "reqId": "550e8400-e29b-41d4-a716-446655440201",
+        "ts": 1796375801000,
+        "payload": {
+          "ok": true,
+          "mode": "snapshot",
+          "session": {
+            "id": "sess-torture-md-001",
+            "source": "antigravity",
+            "title": "Markdown/引号/Emoji/超长思考压力测试 🚀",
+            "project": "mobile-workspace",
+            "workspacePath": "c:/Users/DevUser/Desktop/mobile-workspace",
+            "preview": "已完成 4500+ 字思考摘要与多段代码块渲染校验 ✅",
+            "status": "running",
+            "stepCount": 42,
+            "subagentCount": 3,
+            "runningSubagentCount": 1,
+            "updatedAt": 1796375801000,
+            "currentModelId": "gemini-3.1-pro",
+            "currentModelLabel": "Gemini 3.1 Pro",
+            "cdpAvailable": true
+          },
+          "availableModels": [],
+          "messages": [
+            {
+              "id": "msg-torture-u1",
+              "role": "user",
+              "text": "请输出含多行代码块、转义引号 \"hello \\\"world\\\"\"、Windows 路径 C:\\Users\\test 与 Emoji 🚀🧪 的回复",
+              "thinkingSummary": "",
+              "toolSteps": [],
+              "status": "done",
+              "ts": 1796375800000
+            },
+            {
+              "id": "msg-torture-a1",
+              "role": "agent",
+              "text": "### 跨端极端边界审计报告 🚀🧪\n\n已完成对 `\"canDownloadFile\": false`、`\"cnyBalance\": \"-0.17\"` 与路径 [AlignmentSpec](file:///C:/Users/DevUser/Desktop/mobile-workspace/docs/IOS_PROTOCOL_AND_FEATURE_ALIGNMENT.md#L119-L136) 的全量回归：\n\n```swift\npublic struct EscapeTortureSample: Codable, Sendable {\n    public let quoteTest = \"He said: \\\"ClawBridge v1 != v2\\\" && path = C:\\\\temp\\\\test.json\"\n    public let emojiTest = \"✅🔒⚠️🚀👨‍💻\"\n}\n```\n\n```diff\n@@ -12,3 +12,4 @@\n-let legacy = p[\"canDownload\"]\n+let resolved = p[\"canDownloadFile\"] ?? p[\"canDownload\"] ?? true\n```",
+              "thinkingSummary": "[Step-1] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-2] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-3] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-4] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-5] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-6] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-7] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-8] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-9] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-10] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-11] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-12] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-13] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-14] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-15] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-16] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-17] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-18] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-19] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-20] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-21] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-22] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-23] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-24] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-25] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-26] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-27] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-28] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-29] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-30] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-31] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-32] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-33] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-34] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-35] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-36] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-37] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-38] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-39] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-40] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-41] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-42] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-43] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-44] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-45] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-46] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-47] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-48] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。",
+              "toolSteps": [
+                "Read file \"docs/IOS_PROTOCOL_AND_FEATURE_ALIGNMENT.md\"",
+                "Verify JSON escape \"\\t\\r\\n\\\"\\\\\" integrity",
+                "Check UTF-8 astral plane emoji 🚀🧪⚠️✅🔒",
+                "Validate 256KB (262144B) chunk boundaries"
+              ],
+              "status": "done",
+              "ts": 1796375801000
+            }
+          ],
+          "subagents": [],
+          "artifacts": [],
+          "ts": 1796375801000
+        }
+      }
+    },
+    {
+      "id": "pos_r2_68_session_stream_live_tail_emoji_and_long_thinking",
+      "specRef": "3.2#19+Round2#1",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "session.stream",
+        "reqId": "550e8400-e29b-41d4-a716-446655440202",
+        "ts": 1796375802000,
+        "payload": {
+          "mode": "live_tail",
+          "sessionId": "sess-torture-md-001",
+          "source": "antigravity",
+          "liveMessage": {
+            "id": "cdp-live-tail",
+            "role": "agent",
+            "text": "```bash\necho \"Testing \\\"escaped\\\" quotes & emoji 🚀\"\n```",
+            "thinkingSummary": "[Step-1] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-2] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-3] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-4] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-5] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-6] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-7] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-8] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-9] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-10] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-11] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-12] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-13] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-14] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-15] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-16] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-17] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-18] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-19] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-20] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-21] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-22] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-23] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-24] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-25] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-26] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-27] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-28] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-29] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-30] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-31] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-32] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-33] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-34] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-35] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-36] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-37] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-38] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-39] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-40] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-41] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-42] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-43] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-44] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-45] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-46] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-47] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。\n[Step-48] 【深度推理阶段】正在逐字节核对跨平台 UTF-8 JSON 序列化与反序列化契约：包含 Emoji 🚀🧪⚠️✅🔒、转义双引号 \\\"quoted\\\"、反斜杠 C:\\\\Users\\\\DevUser\\\\Desktop\\\\mobile-workspace 以及多行代码块。",
+            "toolSteps": [
+              "Streaming live DOM delta #18"
+            ],
+            "status": "streaming",
+            "ts": 1796375802000
+          }
+        }
+      }
+    },
+    {
+      "id": "pos_r2_69_quota_data_dsh_negative_balance_and_safety_gate_locked",
+      "specRef": "3.3#30b+Round2#2",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "expectedDshNegativeBalance": "-0.17",
+      "expectedDshSafetyGatePaused": true,
+      "envelope": {
+        "v": 1,
+        "type": "quota.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440203",
+        "ts": 1796375803000,
+        "payload": {
+          "available": true,
+          "planName": "Google AI Pro",
+          "tierCode": "PRO",
+          "fetchedAt": 1796374400000,
+          "fromCache": true,
+          "isStale": true,
+          "gemini": null,
+          "claudeGpt": null,
+          "codexOpenAi": null,
+          "dshQuota": {
+            "available": true,
+            "pausedBySafetyGate": true,
+            "planName": "DeepSeek Harness",
+            "accountLabel": "overdraft-locked@example.org",
+            "cnyBalance": "-0.17",
+            "usdBalance": "-0.02",
+            "bonusBalance": "0.00",
+            "fetchedAt": 1796374400000
+          }
+        }
+      }
+    },
+    {
+      "id": "pos_r2_70_quota_data_null_fetched_at_and_codex_unavailable",
+      "specRef": "3.3#30b+Round2#2",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "quota.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440204",
+        "ts": 1796375804000,
+        "payload": {
+          "available": false,
+          "planName": "Antigravity",
+          "tierCode": "",
+          "fetchedAt": null,
+          "fromCache": false,
+          "error": "Quota service warming up",
+          "gemini": null,
+          "claudeGpt": null,
+          "codexOpenAi": {
+            "available": false,
+            "planName": "ChatGPT Plus",
+            "planType": "plus",
+            "fetchedAt": null,
+            "resetCreditsCount": 0,
+            "window5h": null,
+            "window7d": null
+          },
+          "dshQuota": null
+        }
+      }
+    },
+    {
+      "id": "pos_r2_71_artifact_chunk_262145b_part1_of_2",
+      "specRef": "3.3#32d+Round2#3",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "artifact.chunk",
+        "reqId": "550e8400-e29b-41d4-a716-446655440205",
+        "ts": 1796375805000,
+        "payload": {
+          "ok": true,
+          "transferId": "xfer-262145-boundary",
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-boundary-262145",
+          "name": "boundary_262145.bin",
+          "mimeType": "application/octet-stream",
+          "sizeBytes": 262145,
+          "chunkIndex": 0,
+          "totalChunks": 2,
+          "base64Chunk": "QUJDRA=="
+        }
+      }
+    },
+    {
+      "id": "pos_r2_72_artifact_chunk_262145b_part2_of_2_1byte_tail",
+      "specRef": "3.3#32d+Round2#3",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "artifact.chunk",
+        "reqId": "550e8400-e29b-41d4-a716-446655440206",
+        "ts": 1796375806000,
+        "payload": {
+          "ok": true,
+          "transferId": "xfer-262145-boundary",
+          "sessionId": "sess-agy-001",
+          "artifactId": "art-boundary-262145",
+          "name": "boundary_262145.bin",
+          "mimeType": "application/octet-stream",
+          "sizeBytes": 262145,
+          "chunkIndex": 1,
+          "totalChunks": 2,
+          "base64Chunk": "Wg=="
+        }
+      }
+    },
+    {
+      "id": "pos_r2_73_upload_chunk_exact_262144b_single_chunk",
+      "specRef": "3.3#33a+Round2#3",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "upload.chunk",
+        "reqId": "550e8400-e29b-41d4-a716-446655440207",
+        "ts": 1796375807000,
+        "payload": {
+          "uploadId": "up-exact-256kb",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "fileName": "exact_256kb.bin",
+          "mimeType": "application/octet-stream",
+          "chunkIndex": 0,
+          "totalChunks": 1,
+          "base64Chunk": "QUJDRA=="
+        }
+      }
+    },
+    {
+      "id": "pos_r2_74_approval_respond_low_risk_quick_unverified",
+      "specRef": "3.3#36a+P3",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "envelope": {
+        "v": 1,
+        "type": "approval.respond",
+        "reqId": "550e8400-e29b-41d4-a716-446655440208",
+        "ts": 1796375808000,
+        "payload": {
+          "approvalId": "appr-low-0002",
+          "sessionId": "sess-codex-002",
+          "decision": "approve",
+          "pinVerified": false
+        }
+      }
+    },
+    {
+      "id": "pos_r3_75_symbol_manifest_get_basic",
+      "specRef": "3.2#20a+v2.3.5",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "forbiddenPayloadKeys": [
+        "workspacePath",
+        "force"
+      ],
+      "envelope": {
+        "v": 1,
+        "type": "symbol.manifest.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440209",
+        "ts": 1796375910000,
+        "payload": {
+          "sessionId": "sess-agy-001",
+          "source": "antigravity"
+        }
+      }
+    },
+    {
+      "id": "pos_r3_76_symbol_manifest_get_with_unicode_workspace",
+      "specRef": "3.2#20a+v2.3.5",
+      "direction": "outbound",
+      "channel": "wan_or_lan",
+      "strictOutboundKeys": true,
+      "forbiddenPayloadKeys": [
+        "force"
+      ],
+      "envelope": {
+        "v": 1,
+        "type": "symbol.manifest.get",
+        "reqId": "550e8400-e29b-41d4-a716-446655440210",
+        "ts": 1796375911000,
+        "payload": {
+          "sessionId": "sess-codex-002",
+          "source": "codex",
+          "workspacePath": "C:/Users/DevUser/Desktop/mobile-workspace"
+        }
+      }
+    },
+    {
+      "id": "pos_r3_77_symbol_manifest_data_full",
+      "specRef": "3.2#20b+v2.3.5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "symbol.manifest.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440211",
+        "ts": 1796375912000,
+        "payload": {
+          "ok": true,
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "workspacePath": "C:/Users/DevUser/Desktop/mobile-workspace",
+          "fetchedAt": 1796375912000,
+          "commands": [
+            {
+              "name": "swarm",
+              "description": "以多智能体蜂群模式并行拆解推进复杂任务"
+            },
+            {
+              "name": "goal",
+              "description": "将后续内容设为本次目标，持续执行验收直至达成"
+            },
+            {
+              "name": "usage",
+              "description": "查看当前模型配额余量与上下文消耗状态"
+            }
+          ],
+          "skills": [
+            {
+              "name": "ui-ux-pro-max",
+              "description": "UI/UX design intelligence for web, mobile, and desktop."
+            },
+            {
+              "name": "frontend-design",
+              "description": "Professional Web Aesthetic & Frontend Design Skill."
+            }
+          ],
+          "files": [
+            "bridge/src/index.mjs",
+            "bridge/src/symbol-manifest.mjs",
+            "ios/Package.swift"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pos_r3_78_symbol_manifest_data_empty",
+      "specRef": "3.2#20b+v2.3.5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "symbol.manifest.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440212",
+        "ts": 1796375913000,
+        "payload": {
+          "ok": true,
+          "sessionId": "sess-dsh-001",
+          "source": "dsh",
+          "workspacePath": "",
+          "fetchedAt": 1796375913000,
+          "commands": [],
+          "skills": [],
+          "files": []
+        }
+      }
+    },
+    {
+      "id": "pos_r3_79_symbol_manifest_data_unicode_paths",
+      "specRef": "3.2#20b+v2.3.5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "symbol.manifest.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440213",
+        "ts": 1796375914000,
+        "payload": {
+          "ok": true,
+          "sessionId": "sess-unicode-001",
+          "source": "antigravity",
+          "workspacePath": "D:/工作空间/项目_αβγ/移动端 🚀/ClawBridge",
+          "fetchedAt": 1796375914000,
+          "commands": [
+            {
+              "name": "部署-预发",
+              "description": "构建并发布到中文路径工作区 🚀"
+            }
+          ],
+          "skills": [
+            {
+              "name": "geo-sleuth",
+              "description": "照片地理定位与时间推测分析"
+            }
+          ],
+          "files": [
+            "文档/设计规范 (v2.3.5).md",
+            "源码/模块_α/配置.json",
+            "assets/图标 🚀/logo.svg"
+          ]
+        }
+      }
+    },
+    {
+      "id": "pos_r3_80_symbol_manifest_data_missing_optional_fields",
+      "specRef": "3.2#20b+v2.3.5",
+      "direction": "inbound",
+      "channel": "wan_or_lan",
+      "envelope": {
+        "v": 1,
+        "type": "symbol.manifest.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440214",
+        "ts": 1796375915000,
+        "payload": {
+          "ok": true,
+          "commands": [
+            {
+              "name": "swarm"
+            }
+          ],
+          "skills": [
+            {
+              "name": "plan"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "negativeVectors": [
+    {
+      "id": "neg_01_version_mismatch_v2",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":2,\"type\":\"ping\",\"reqId\":\"req-v2\",\"ts\":1796375600000,\"payload\":{}}",
+      "expectedErrorCode": "version_mismatch",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_02_version_mismatch_v0",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":0,\"type\":\"hello\",\"reqId\":\"req-v0\",\"ts\":1796375600000,\"payload\":{}}",
+      "expectedErrorCode": "version_mismatch",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_03_version_mismatch_null",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":null,\"type\":\"ping\",\"reqId\":\"req-vnull\",\"ts\":1796375600000,\"payload\":{}}",
+      "expectedErrorCode": "version_mismatch",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_04_version_mismatch_string_one",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":\"1\",\"type\":\"ping\",\"reqId\":\"req-vstr\",\"ts\":1796375600000,\"payload\":{}}",
+      "expectedErrorCode": "version_mismatch",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_05_version_mismatch_boolean_true",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":true,\"type\":\"ping\",\"reqId\":\"req-vbool\",\"ts\":1796375600000,\"payload\":{}}",
+      "expectedErrorCode": "version_mismatch",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_06_binary_frame_not_supported",
+      "kind": "envelope_error",
+      "frameKind": "binary",
+      "binaryHex": "89504e470d0a1a0a",
+      "expectedErrorCode": "binary_not_supported",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_07_malformed_json",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":1,\"type\":\"ping\",BROKEN_JSON",
+      "expectedErrorCode": "invalid_json",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_08_non_object_envelope_primitive",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "\"not_an_envelope_object\"",
+      "expectedErrorCode": "invalid_envelope",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_09_missing_type_field",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":1,\"reqId\":\"req-notype\",\"ts\":1796375600000,\"payload\":{}}",
+      "expectedErrorCode": "missing_type",
+      "expectedReplyType": "protocol.error",
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_10_non_object_payload_string",
+      "kind": "envelope_error",
+      "frameKind": "text",
+      "rawFrame": "{\"v\":1,\"type\":\"ping\",\"reqId\":\"req-badpayload\",\"ts\":1796375600000,\"payload\":\"not_an_object\"}",
+      "expectedErrorCode": "invalid_payload",
+      "expectedReplyType": null,
+      "expectEnvelopeRejected": true
+    },
+    {
+      "id": "neg_11_desktop_offline_on_chat_send",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "bridge_offline",
+      "envelope": {
+        "v": 1,
+        "type": "desktop_offline",
+        "reqId": "550e8400-e29b-41d4-a716-446655440101",
+        "ts": 1796375701000,
+        "payload": {
+          "reason": "bridge_offline",
+          "requestType": "chat.send",
+          "message": "桌面桥当前不在线"
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"desktop_offline\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440101\",\"ts\":1796375701000,\"payload\":{\"reason\":\"bridge_offline\",\"requestType\":\"chat.send\",\"message\":\"桌面桥当前不在线\"}}"
+    },
+    {
+      "id": "neg_12_high_risk_approval_pin_required",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "pin_required",
+      "expectedPinRequired": true,
+      "envelope": {
+        "v": 1,
+        "type": "approval.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440102",
+        "ts": 1796375702000,
+        "payload": {
+          "ok": false,
+          "approvalId": "appr-high-0001",
+          "code": "pin_required",
+          "message": "高风险操作必须在 App 内完成 PIN 校验后方可批准"
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"approval.ack\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440102\",\"ts\":1796375702000,\"payload\":{\"ok\":false,\"approvalId\":\"appr-high-0001\",\"code\":\"pin_required\",\"message\":\"高风险操作必须在 App 内完成 PIN 校验后方可批准\"}}"
+    },
+    {
+      "id": "neg_13_approval_missing_risk_fail_closed_to_high",
+      "kind": "fail_closed_security",
+      "expectedRiskLevel": "high",
+      "envelope": {
+        "v": 1,
+        "type": "approval.pending",
+        "reqId": "550e8400-e29b-41d4-a716-446655440103",
+        "ts": 1796375703000,
+        "payload": {
+          "approvalId": "appr-missing-risk",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "project": "mobile-workspace",
+          "title": "未知风险命令",
+          "commandPreview": "echo hello",
+          "ts": 1796375703000
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"approval.pending\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440103\",\"ts\":1796375703000,\"payload\":{\"approvalId\":\"appr-missing-risk\",\"sessionId\":\"sess-agy-001\",\"source\":\"antigravity\",\"project\":\"mobile-workspace\",\"title\":\"未知风险命令\",\"commandPreview\":\"echo hello\",\"ts\":1796375703000}}"
+    },
+    {
+      "id": "neg_14_approval_unknown_risk_fail_closed_to_high",
+      "kind": "fail_closed_security",
+      "expectedRiskLevel": "high",
+      "envelope": {
+        "v": 1,
+        "type": "approval.pending",
+        "reqId": "550e8400-e29b-41d4-a716-446655440104",
+        "ts": 1796375704000,
+        "payload": {
+          "approvalId": "appr-unknown-risk",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "project": "mobile-workspace",
+          "title": "未知枚举值命令",
+          "commandPreview": "git status",
+          "riskLevel": "medium_experimental",
+          "ts": 1796375704000
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"approval.pending\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440104\",\"ts\":1796375704000,\"payload\":{\"approvalId\":\"appr-unknown-risk\",\"sessionId\":\"sess-agy-001\",\"source\":\"antigravity\",\"project\":\"mobile-workspace\",\"title\":\"未知枚举值命令\",\"commandPreview\":\"git status\",\"riskLevel\":\"medium_experimental\",\"ts\":1796375704000}}"
+    },
+    {
+      "id": "neg_15_approval_low_with_blank_command_fail_closed_to_high",
+      "kind": "fail_closed_security",
+      "expectedRiskLevel": "high",
+      "envelope": {
+        "v": 1,
+        "type": "approval.pending",
+        "reqId": "550e8400-e29b-41d4-a716-446655440105",
+        "ts": 1796375705000,
+        "payload": {
+          "approvalId": "appr-blank-cmd",
+          "sessionId": "sess-agy-001",
+          "source": "antigravity",
+          "project": "mobile-workspace",
+          "title": "空白命令预览",
+          "commandPreview": "   ",
+          "riskLevel": "low",
+          "ts": 1796375705000
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"approval.pending\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440105\",\"ts\":1796375705000,\"payload\":{\"approvalId\":\"appr-blank-cmd\",\"sessionId\":\"sess-agy-001\",\"source\":\"antigravity\",\"project\":\"mobile-workspace\",\"title\":\"空白命令预览\",\"commandPreview\":\"   \",\"riskLevel\":\"low\",\"ts\":1796375705000}}"
+    },
+    {
+      "id": "neg_16_auth_error_rate_limited_4029",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "rate_limited",
+      "envelope": {
+        "v": 1,
+        "type": "auth.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440106",
+        "ts": 1796375706000,
+        "payload": {
+          "ok": false,
+          "code": "rate_limited",
+          "message": "连续验证失败次数过多，请等待 300 秒后再试",
+          "retryAfterSec": 300
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"auth.error\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440106\",\"ts\":1796375706000,\"payload\":{\"ok\":false,\"code\":\"rate_limited\",\"message\":\"连续验证失败次数过多，请等待 300 秒后再试\",\"retryAfterSec\":300}}"
+    },
+    {
+      "id": "neg_17_auth_error_unauthorized_first_frame",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "unauthorized",
+      "envelope": {
+        "v": 1,
+        "type": "auth.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440107",
+        "ts": 1796375707000,
+        "payload": {
+          "ok": false,
+          "code": "unauthorized",
+          "message": "未鉴权连接：首帧必须发送 auth 或 pair.request"
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"auth.error\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440107\",\"ts\":1796375707000,\"payload\":{\"ok\":false,\"code\":\"unauthorized\",\"message\":\"未鉴权连接：首帧必须发送 auth 或 pair.request\"}}"
+    },
+    {
+      "id": "neg_18_chat_ack_dsh_safety_hold_without_source",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "dsh_safety_hold",
+      "expectedRollbackOptimisticBubble": true,
+      "envelope": {
+        "v": 1,
+        "type": "chat.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440108",
+        "ts": 1796375708000,
+        "payload": {
+          "ok": false,
+          "sessionId": "sess-dsh-003",
+          "code": "dsh_safety_hold",
+          "error": "DSH safety gate active"
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"chat.ack\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440108\",\"ts\":1796375708000,\"payload\":{\"ok\":false,\"sessionId\":\"sess-dsh-003\",\"code\":\"dsh_safety_hold\",\"error\":\"DSH safety gate active\"}}"
+    },
+    {
+      "id": "neg_19_chat_ack_codex_active_writer",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "codex_active_writer",
+      "expectedRollbackOptimisticBubble": true,
+      "envelope": {
+        "v": 1,
+        "type": "chat.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440109",
+        "ts": 1796375709000,
+        "payload": {
+          "ok": false,
+          "sessionId": "sess-codex-002",
+          "source": "codex",
+          "code": "codex_active_writer",
+          "error": "Thread already has an active writer",
+          "rawError": "JSON-RPC -32000: thread-store conflict"
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"chat.ack\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440109\",\"ts\":1796375709000,\"payload\":{\"ok\":false,\"sessionId\":\"sess-codex-002\",\"source\":\"codex\",\"code\":\"codex_active_writer\",\"error\":\"Thread already has an active writer\",\"rawError\":\"JSON-RPC -32000: thread-store conflict\"}}"
+    },
+    {
+      "id": "neg_20_pair_result_expired_code",
+      "kind": "domain_rejection",
+      "expectedDomainCode": "code_expired_or_invalid",
+      "envelope": {
+        "v": 1,
+        "type": "pair.result",
+        "reqId": "550e8400-e29b-41d4-a716-446655440110",
+        "ts": 1796375710000,
+        "payload": {
+          "success": false,
+          "code": "code_expired_or_invalid",
+          "message": "配对码无效或已过期"
+        }
+      },
+      "expectEnvelopeRejected": false,
+      "rawJson": "{\"v\":1,\"type\":\"pair.result\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440110\",\"ts\":1796375710000,\"payload\":{\"success\":false,\"code\":\"code_expired_or_invalid\",\"message\":\"配对码无效或已过期\"}}"
+    },
+    {
+      "id": "neg_r2_21_hello_error_auth_timeout",
+      "kind": "domain_rejection",
+      "expectEnvelopeRejected": false,
+      "expectedDomainCode": "auth_timeout",
+      "envelope": {
+        "v": 1,
+        "type": "hello.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440301",
+        "ts": 1796375901000,
+        "payload": {
+          "code": "auth_timeout",
+          "message": "hello handshake timed out"
+        }
+      },
+      "rawJson": "{\"v\":1,\"type\":\"hello.error\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440301\",\"ts\":1796375901000,\"payload\":{\"code\":\"auth_timeout\",\"message\":\"hello handshake timed out\"}}"
+    },
+    {
+      "id": "neg_r2_22_hello_error_role_conflict",
+      "kind": "domain_rejection",
+      "expectEnvelopeRejected": false,
+      "expectedDomainCode": "role_conflict",
+      "envelope": {
+        "v": 1,
+        "type": "hello.error",
+        "reqId": "550e8400-e29b-41d4-a716-446655440302",
+        "ts": 1796375902000,
+        "payload": {
+          "code": "role_conflict",
+          "message": "deviceId registered to another role"
+        }
+      },
+      "rawJson": "{\"v\":1,\"type\":\"hello.error\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440302\",\"ts\":1796375902000,\"payload\":{\"code\":\"role_conflict\",\"message\":\"deviceId registered to another role\"}}"
+    },
+    {
+      "id": "neg_r2_23_artifact_data_exceeds_64mb_error",
+      "kind": "domain_rejection",
+      "expectEnvelopeRejected": false,
+      "expectedDomainCode": "artifact_too_large",
+      "envelope": {
+        "v": 1,
+        "type": "artifact.data",
+        "reqId": "550e8400-e29b-41d4-a716-446655440303",
+        "ts": 1796375903000,
+        "payload": {
+          "ok": false,
+          "artifactId": "art-huge-70mb",
+          "error": "文件过大 (70.0 MB > 64 MB 上限)"
+        }
+      },
+      "rawJson": "{\"v\":1,\"type\":\"artifact.data\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440303\",\"ts\":1796375903000,\"payload\":{\"ok\":false,\"artifactId\":\"art-huge-70mb\",\"error\":\"文件过大 (70.0 MB > 64 MB 上限)\"}}"
+    },
+    {
+      "id": "neg_r2_24_upload_ack_exceeds_64mb_error",
+      "kind": "domain_rejection",
+      "expectEnvelopeRejected": false,
+      "expectedDomainCode": "upload_too_large",
+      "envelope": {
+        "v": 1,
+        "type": "upload.ack",
+        "reqId": "550e8400-e29b-41d4-a716-446655440304",
+        "ts": 1796375904000,
+        "payload": {
+          "ok": false,
+          "uploadId": "up-huge-70mb",
+          "error": "上传文件超过 64 MB 大小上限"
+        }
+      },
+      "rawJson": "{\"v\":1,\"type\":\"upload.ack\",\"reqId\":\"550e8400-e29b-41d4-a716-446655440304\",\"ts\":1796375904000,\"payload\":{\"ok\":false,\"uploadId\":\"up-huge-70mb\",\"error\":\"上传文件超过 64 MB 大小上限\"}}"
+    }
+  ],
+  "relayUrlVectors": [
+    {
+      "id": "url_01_empty_defaults_to_prod_relay",
+      "raw": "   ",
+      "expectedNormalized": "wss://relay.example.com",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": false,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_02_bare_domain_adds_wss_and_strips_slash",
+      "raw": "relay.clawbridge.test/",
+      "expectedNormalized": "wss://relay.clawbridge.test",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_03_https_converts_to_wss",
+      "raw": "https://relay.clawbridge.test:8443/",
+      "expectedNormalized": "wss://relay.clawbridge.test:8443",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_04_public_ipv4_detected_for_self_signed_tls",
+      "raw": "203.0.113.10:8443",
+      "expectedNormalized": "wss://203.0.113.10:8443",
+      "expectedIsIPv4": true,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_05_https_public_ipv4_detected",
+      "raw": "HTTPS://198.51.100.42:9443/",
+      "expectedNormalized": "wss://198.51.100.42:9443",
+      "expectedIsIPv4": true,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_06_loopback_127_excluded_from_public_ipv4_and_allows_ws",
+      "raw": "http://127.0.0.1:8787/",
+      "expectedNormalized": "ws://127.0.0.1:8787",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_07_localhost_allows_ws",
+      "raw": "ws://localhost:8787/",
+      "expectedNormalized": "ws://localhost:8787",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_08_public_ws_blocked_by_security_policy",
+      "raw": "ws://relay.clawbridge.test",
+      "expectedNormalized": "ws://relay.clawbridge.test",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": false
+    },
+    {
+      "id": "url_09_public_http_converts_to_ws_and_blocked_on_wan",
+      "raw": "http://203.0.113.10:8787/",
+      "expectedNormalized": "ws://203.0.113.10:8787",
+      "expectedIsIPv4": true,
+      "expectedIsConfigured": true,
+      "expectedWanValid": false
+    },
+    {
+      "id": "url_10_example_com_placeholder_not_configured",
+      "raw": "wss://relay.example.com",
+      "expectedNormalized": "wss://relay.example.com",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": false,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_11_case_insensitive_wss_preserved",
+      "raw": "WSS://Relay.CustomHost.org/ws/",
+      "expectedNormalized": "wss://Relay.CustomHost.org/ws",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    },
+    {
+      "id": "url_12_invalid_ipv4_octet_not_marked_ipv4",
+      "raw": "sub.10.20.30.example.org:8443",
+      "expectedNormalized": "wss://sub.10.20.30.example.org:8443",
+      "expectedIsIPv4": false,
+      "expectedIsConfigured": true,
+      "expectedWanValid": true
+    }
+  ],
+  "lanHostVectors": [
+    {
+      "id": "lan_01_bare_ipv4_uses_default_18791",
+      "raw": "192.168.1.50",
+      "defaultPort": 18791,
+      "valid": true,
+      "expectedHost": "192.168.1.50",
+      "expectedPort": 18791
+    },
+    {
+      "id": "lan_02_ipv4_with_custom_port",
+      "raw": "192.168.1.5:18799",
+      "defaultPort": 18791,
+      "valid": true,
+      "expectedHost": "192.168.1.5",
+      "expectedPort": 18799
+    },
+    {
+      "id": "lan_03_ws_scheme_and_trailing_slash",
+      "raw": "ws://192.168.1.8:18799/",
+      "defaultPort": 18791,
+      "valid": true,
+      "expectedHost": "192.168.1.8",
+      "expectedPort": 18799
+    },
+    {
+      "id": "lan_04_http_scheme_without_port",
+      "raw": "http://172.16.0.12/healthz",
+      "defaultPort": 18791,
+      "valid": true,
+      "expectedHost": "172.16.0.12",
+      "expectedPort": 18791
+    },
+    {
+      "id": "lan_05_hostname_local",
+      "raw": "clawbridge-pc.local",
+      "defaultPort": 18791,
+      "valid": true,
+      "expectedHost": "clawbridge-pc.local",
+      "expectedPort": 18791
+    },
+    {
+      "id": "lan_06_empty_rejected",
+      "raw": "   ",
+      "defaultPort": 18791,
+      "valid": false,
+      "expectedHost": null,
+      "expectedPort": null
+    },
+    {
+      "id": "lan_07_port_zero_rejected",
+      "raw": "192.168.1.50:0",
+      "defaultPort": 18791,
+      "valid": false,
+      "expectedHost": null,
+      "expectedPort": null
+    },
+    {
+      "id": "lan_08_port_overflow_rejected",
+      "raw": "192.168.1.50:70000",
+      "defaultPort": 18791,
+      "valid": false,
+      "expectedHost": null,
+      "expectedPort": null
+    },
+    {
+      "id": "lan_09_non_numeric_port_rejected",
+      "raw": "192.168.1.50:abc",
+      "defaultPort": 18791,
+      "valid": false,
+      "expectedHost": null,
+      "expectedPort": null
+    },
+    {
+      "id": "lan_10_whitespace_in_host_rejected",
+      "raw": "10.0.0. 198:18791",
+      "defaultPort": 18791,
+      "valid": false,
+      "expectedHost": null,
+      "expectedPort": null
+    }
+  ],
+  "projectNameVectors": [
+    {
+      "id": "proj_01_valid_chinese_and_ascii",
+      "raw": "  mobile-workspace_iOS_v1  ",
+      "valid": true,
+      "sanitized": "mobile-workspace_iOS_v1"
+    },
+    {
+      "id": "proj_02_strips_trailing_dots_and_spaces",
+      "raw": "DemoApp... ",
+      "valid": true,
+      "sanitized": "DemoApp"
+    },
+    {
+      "id": "proj_03_empty_rejected",
+      "raw": "   ",
+      "valid": false,
+      "sanitized": null
+    },
+    {
+      "id": "proj_04_dots_only_rejected",
+      "raw": "..",
+      "valid": false,
+      "sanitized": null
+    },
+    {
+      "id": "proj_05_windows_reserved_con_rejected",
+      "raw": "con",
+      "valid": false,
+      "sanitized": null
+    },
+    {
+      "id": "proj_06_windows_reserved_com1_rejected",
+      "raw": "COM1",
+      "valid": false,
+      "sanitized": null
+    },
+    {
+      "id": "proj_07_illegal_slash_colon_rejected",
+      "raw": "bad/name:1",
+      "valid": false,
+      "sanitized": null
+    },
+    {
+      "id": "proj_08_over_80_chars_rejected",
+      "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false,
+      "sanitized": null
+    }
+  ],
+  "pinHashVectors": [
+    {
+      "id": "pin_01_4digit_standard",
+      "saltHex": "0123456789abcdef0123456789abcdef",
+      "pin": "1234",
+      "expectedHashHex": "f2cf210a9bf13ca5830ad8a3b2a6790fff9870ab6454e2885e8a02d2cdb34b3d",
+      "expectedSha256Hex": "f2cf210a9bf13ca5830ad8a3b2a6790fff9870ab6454e2885e8a02d2cdb34b3d"
+    },
+    {
+      "id": "pin_02_6digit_standard",
+      "saltHex": "fedcba9876543210fedcba9876543210",
+      "pin": "805377",
+      "expectedHashHex": "82ed752485b14a282eb4b1248892f3d091950b21c8ebb0c505edfb54aa765865",
+      "expectedSha256Hex": "82ed752485b14a282eb4b1248892f3d091950b21c8ebb0c505edfb54aa765865"
+    },
+    {
+      "id": "pin_03_leading_zeros_preserved",
+      "saltHex": "00112233445566778899aabbccddeeff",
+      "pin": "0007",
+      "expectedHashHex": "68d4b55b2fe968f798b7e63ac063c8c33420113dbdeae7f693cc11562e14e0c1",
+      "expectedSha256Hex": "68d4b55b2fe968f798b7e63ac063c8c33420113dbdeae7f693cc11562e14e0c1"
+    },
+    {
+      "id": "pin_04_5digit_pin",
+      "saltHex": "aabbccddeeff00112233445566778899",
+      "pin": "54321",
+      "expectedHashHex": "c9710fe582c629fa9d404852485f56da563f0f191d6f31b988f063de4de27451",
+      "expectedSha256Hex": "c9710fe582c629fa9d404852485f56da563f0f191d6f31b988f063de4de27451"
+    },
+    {
+      "id": "pin_05_salt_sensitivity",
+      "saltHex": "11111111111111111111111111111111",
+      "pin": "1234",
+      "expectedHashHex": "3e32d5f421e8b1d08a6f0a2db7a650e1bf8efd93dd655464e99d4b03c1f072ce",
+      "expectedSha256Hex": "3e32d5f421e8b1d08a6f0a2db7a650e1bf8efd93dd655464e99d4b03c1f072ce"
+    }
+  ],
+  "chunkBoundaryVectors": [
+    {
+      "id": "chunk_01_zero_bytes_boundary",
+      "sizeBytes": 0,
+      "valid": true,
+      "uploadAllowed": false,
+      "uploadErrorCode": "empty_file",
+      "expectedTotalChunks": 1,
+      "expectedFirstChunkBytes": 0,
+      "expectedLastChunkBytes": 0,
+      "expectedDownloadTotalChunks": 1
+    },
+    {
+      "id": "chunk_02_one_byte_single_chunk",
+      "sizeBytes": 1,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 1,
+      "expectedFirstChunkBytes": 1,
+      "expectedLastChunkBytes": 1,
+      "expectedDownloadTotalChunks": 1
+    },
+    {
+      "id": "chunk_03_262143_bytes_just_under_256kb",
+      "sizeBytes": 262143,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 1,
+      "expectedFirstChunkBytes": 262143,
+      "expectedLastChunkBytes": 262143,
+      "expectedDownloadTotalChunks": 1
+    },
+    {
+      "id": "chunk_04_262144_bytes_exact_256kb_single_chunk",
+      "sizeBytes": 262144,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 1,
+      "expectedFirstChunkBytes": 262144,
+      "expectedLastChunkBytes": 262144,
+      "expectedDownloadTotalChunks": 1
+    },
+    {
+      "id": "chunk_05_262145_bytes_256kb_plus_1_splits_into_2_chunks",
+      "sizeBytes": 262145,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 2,
+      "expectedFirstChunkBytes": 262144,
+      "expectedLastChunkBytes": 1,
+      "expectedDownloadTotalChunks": 2
+    },
+    {
+      "id": "chunk_06_524288_bytes_exact_512kb_2_chunks",
+      "sizeBytes": 524288,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 2,
+      "expectedFirstChunkBytes": 262144,
+      "expectedLastChunkBytes": 262144,
+      "expectedDownloadTotalChunks": 2
+    },
+    {
+      "id": "chunk_07_524289_bytes_512kb_plus_1_splits_into_3_chunks",
+      "sizeBytes": 524289,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 3,
+      "expectedFirstChunkBytes": 262144,
+      "expectedLastChunkBytes": 1,
+      "expectedDownloadTotalChunks": 3
+    },
+    {
+      "id": "chunk_08_1mb_4_chunks",
+      "sizeBytes": 1048576,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 4,
+      "expectedFirstChunkBytes": 262144,
+      "expectedLastChunkBytes": 262144,
+      "expectedDownloadTotalChunks": 4
+    },
+    {
+      "id": "chunk_09_67108864_bytes_exact_64mb_max_256_chunks",
+      "sizeBytes": 67108864,
+      "valid": true,
+      "uploadAllowed": true,
+      "uploadErrorCode": null,
+      "expectedTotalChunks": 256,
+      "expectedFirstChunkBytes": 262144,
+      "expectedLastChunkBytes": 262144,
+      "expectedDownloadTotalChunks": 256
+    },
+    {
+      "id": "chunk_10_67108865_bytes_64mb_plus_1_rejected",
+      "sizeBytes": 67108865,
+      "valid": false,
+      "uploadAllowed": false,
+      "uploadErrorCode": "exceeds_64mb_limit",
+      "expectedTotalChunks": null,
+      "expectedFirstChunkBytes": null,
+      "expectedLastChunkBytes": null,
+      "expectedDownloadTotalChunks": 257
+    }
+  ],
+  "autoNetworkSwitchVectors": [
+    {
+      "id": "auto_01_wifi_from_wan_proactive_lan_probe",
+      "kind": "WIFI",
+      "networkKey": "wifi:101",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "SwitchToLanAutoProbe"
+    },
+    {
+      "id": "auto_02_ethernet_from_wan_proactive_lan_probe",
+      "kind": "ETHERNET",
+      "networkKey": "eth:102",
+      "displayLabel": "有线局域网",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "SwitchToLanAutoProbe"
+    },
+    {
+      "id": "auto_03_wifi_already_in_lan_keeps_current",
+      "kind": "WIFI",
+      "networkKey": "wifi:101",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "lan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_04_stranger_wifi_probe_failed_prevents_infinite_loop",
+      "kind": "WIFI",
+      "networkKey": "wifi:coffee_shop",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": "wifi:coffee_shop",
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_05_new_home_wifi_after_stranger_wifi_failure_probes_lan",
+      "kind": "WIFI",
+      "networkKey": "wifi:home_5g",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": "wifi:coffee_shop",
+      "expectedAction": "SwitchToLanAutoProbe"
+    },
+    {
+      "id": "auto_06_manual_override_on_same_wifi_respected",
+      "kind": "WIFI",
+      "networkKey": "wifi:home_5g",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": "wifi:home_5g",
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_07_manual_override_on_previous_wifi_resumes_auto_on_new_wifi",
+      "kind": "WIFI",
+      "networkKey": "wifi:office",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": "wifi:home_5g",
+      "probeFailedKey": null,
+      "expectedAction": "SwitchToLanAutoProbe"
+    },
+    {
+      "id": "auto_08_cellular_5g_from_lan_with_wan_configured_switches_to_wan",
+      "kind": "CELLULAR",
+      "networkKey": "cell:201",
+      "displayLabel": "5G/4G 移动网",
+      "currentMode": "lan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "SwitchToWan"
+    },
+    {
+      "id": "auto_09_cellular_from_lan_without_wan_configured_stays_lan",
+      "kind": "CELLULAR",
+      "networkKey": "cell:201",
+      "displayLabel": "5G/4G 移动网",
+      "currentMode": "lan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": false,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_10_cellular_already_in_wan_keeps_current",
+      "kind": "CELLULAR",
+      "networkKey": "cell:201",
+      "displayLabel": "5G/4G 移动网",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_11_auto_switch_disabled_on_wifi_keeps_wan",
+      "kind": "WIFI",
+      "networkKey": "wifi:101",
+      "displayLabel": "Wi-Fi",
+      "currentMode": "wan",
+      "autoEnabled": false,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_12_auto_switch_disabled_on_cellular_keeps_lan",
+      "kind": "CELLULAR",
+      "networkKey": "cell:201",
+      "displayLabel": "5G/4G 移动网",
+      "currentMode": "lan",
+      "autoEnabled": false,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_13_offline_none_bearer_keeps_current",
+      "kind": "NONE",
+      "networkKey": "none",
+      "displayLabel": "无网络",
+      "currentMode": "lan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    },
+    {
+      "id": "auto_14_unknown_other_bearer_keeps_current",
+      "kind": "OTHER",
+      "networkKey": "other:999",
+      "displayLabel": "在线网络",
+      "currentMode": "wan",
+      "autoEnabled": true,
+      "wanConfiguredOrPaired": true,
+      "manualOverrideKey": null,
+      "probeFailedKey": null,
+      "expectedAction": "KeepCurrent"
+    }
+  ]
+}

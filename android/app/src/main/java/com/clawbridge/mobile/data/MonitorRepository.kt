@@ -67,6 +67,15 @@ class MonitorRepository(
     private val _codexModels = MutableStateFlow<List<ModelOptionUi>>(emptyList())
     val codexModels: StateFlow<List<ModelOptionUi>> = _codexModels.asStateFlow()
 
+    private val _dshModels = MutableStateFlow<List<ModelOptionUi>>(emptyList())
+    val dshModels: StateFlow<List<ModelOptionUi>> = _dshModels.asStateFlow()
+
+    private fun modelsForSource(source: String): List<ModelOptionUi> = when (source.lowercase()) {
+        "codex" -> _codexModels.value
+        "dsh" -> _dshModels.value
+        else -> _antigravityModels.value
+    }
+
     private val _workspaceConfig = MutableStateFlow(WorkspaceConfigState())
     val workspaceConfig: StateFlow<WorkspaceConfigState> = _workspaceConfig.asStateFlow()
 
@@ -456,10 +465,11 @@ class MonitorRepository(
     }
 
     fun openSession(summary: SessionSummaryUi) {
-        val cachedModels = if (summary.source == "codex") _codexModels.value else _antigravityModels.value
+        val cachedModels = modelsForSource(summary.source)
         val mKey = "${summary.source.lowercase()}:${summary.id}"
         // Restore per-session cached metrics (never carry over previous session's metrics)
         _activeMetrics.value = metricsCache[mKey]
+        // Restore cached (or default fallback) symbol manifest in 0ms so /, $, @ work offline too
         _activeSymbolManifest.value = symbolManifestStore.resolve(
             sessionId = summary.id,
             source = summary.source,
@@ -872,14 +882,14 @@ class MonitorRepository(
             }
             val code = p["code"]?.jsonPrimitive?.contentOrNull ?: ""
             val rawErr = p["error"]?.jsonPrimitive?.contentOrNull ?: "未知错误"
-            val friendlyErr = if (
+            val friendlyErr = when {
+                code == "dsh_safety_hold" ->
+                    "DSH 当前处于安全隔离待批保护状态，待您批准开启实体连接后即可发送"
                 code == "codex_active_writer" ||
-                rawErr.contains("already has an active writer", ignoreCase = true) ||
-                rawErr.contains("thread-store conflict", ignoreCase = true)
-            ) {
-                "该 Codex 会话正在电脑端使用中，请先在电脑上的 Codex 客户端停下或切换到其他会话后再发"
-            } else {
-                rawErr
+                    rawErr.contains("already has an active writer", ignoreCase = true) ||
+                    rawErr.contains("thread-store conflict", ignoreCase = true) ->
+                    "该 Codex 会话正在电脑端使用中，请先在电脑上的 Codex 客户端停下或切换到其他会话后再发"
+                else -> rawErr
             }
             _actionFeedback.value = ActionFeedbackState(sending = false, banner = "发送失败：$friendlyErr", isError = true, seq = nextSeq())
         }
@@ -1044,6 +1054,20 @@ class MonitorRepository(
             )
         } else null
 
+        val dshObj = p["dshQuota"] as? JsonObject
+        val dshUi = if (dshObj != null) {
+            DshAccountQuotaUi(
+                available = dshObj["available"]?.jsonPrimitive?.booleanOrNull ?: false,
+                pausedBySafetyGate = dshObj["pausedBySafetyGate"]?.jsonPrimitive?.booleanOrNull ?: false,
+                planName = dshObj["planName"]?.jsonPrimitive?.contentOrNull ?: "DeepSeek Harness",
+                accountLabel = dshObj["accountLabel"]?.jsonPrimitive?.contentOrNull ?: "",
+                cnyBalance = dshObj["cnyBalance"]?.jsonPrimitive?.contentOrNull,
+                usdBalance = dshObj["usdBalance"]?.jsonPrimitive?.contentOrNull,
+                bonusBalance = dshObj["bonusBalance"]?.jsonPrimitive?.contentOrNull,
+                fetchedAt = dshObj["fetchedAt"]?.jsonPrimitive?.longOrNull,
+            )
+        } else null
+
         _quota.value = QuotaDashboardState(
             available = available,
             planName = planName,
@@ -1054,6 +1078,7 @@ class MonitorRepository(
             gemini = parseGroup(p["gemini"] as? JsonObject),
             claudeGpt = parseGroup(p["claudeGpt"] as? JsonObject),
             codexOpenAi = codexUi,
+            dshQuota = dshUi,
         )
     }
 
@@ -1095,10 +1120,15 @@ class MonitorRepository(
             val parsedCdx = cdxArr.mapNotNull { runCatching { parseModelOption(it.jsonObject, "codex") }.getOrNull() }
             if (parsedCdx.isNotEmpty()) _codexModels.value = parsedCdx
         }
+        val dshArr = p["dshModels"] as? JsonArray
+        if (dshArr != null) {
+            val parsedDsh = dshArr.mapNotNull { runCatching { parseModelOption(it.jsonObject, "dsh") }.getOrNull() }
+            if (parsedDsh.isNotEmpty()) _dshModels.value = parsedDsh
+        }
         _activeDetail.update { cur ->
             if (cur == null) null
             else {
-                val list = if (cur.session.source == "codex") _codexModels.value else _antigravityModels.value
+                val list = modelsForSource(cur.session.source)
                 if (list.isNotEmpty()) cur.copy(availableModels = list) else cur
             }
         }
@@ -1309,25 +1339,33 @@ class MonitorRepository(
         }
 
         val cdpAvail = sessObj["cdpAvailable"]?.jsonPrimitive?.booleanOrNull ?: false
-        val serverMsgs = ((p["messages"] as? JsonArray)?.mapIndexedNotNull { idx, el ->
+        val msgs = ((p["messages"] as? JsonArray)?.mapIndexedNotNull { idx, el ->
             runCatching {
                 val parsed = parseChatMessage(el.jsonObject)
                 if (parsed.id.isBlank()) parsed.copy(id = "msg-$idx") else parsed
             }.getOrNull()
         } ?: emptyList()).distinctBy { it.id }
 
+        // Preserve recent optimistic local user bubbles until the desktop transcript/zstd snapshot includes them
         val nowMs = System.currentTimeMillis()
-        val unconfirmedOptimisticUserMsgs = cur.messages.filter { existing ->
-            existing.role == "user" &&
-                (existing.id.startsWith("local-") || existing.id.startsWith("quick-")) &&
-                nowMs - existing.ts < 45_000L &&
-                serverMsgs.none { srv ->
-                    srv.role == "user" &&
-                        srv.text.trim() == existing.text.trim() &&
-                        srv.ts >= existing.ts - 15_000L
+        val unconfirmedOptimisticUsers = cur.messages.filter { opt ->
+            opt.role == "user" &&
+                (opt.id.startsWith("local-") || opt.id.startsWith("quick-")) &&
+                (nowMs - opt.ts) < 45_000L &&
+                msgs.none { remote ->
+                    remote.role == "user" && remote.text.trim() == opt.text.trim()
                 }
         }
-        val msgs = (serverMsgs + unconfirmedOptimisticUserMsgs).distinctBy { it.id }
+        val mergedMsgs = if (unconfirmedOptimisticUsers.isEmpty()) {
+            msgs
+        } else {
+            val streamingIdx = msgs.indexOfLast { it.role == "agent" && it.status == "streaming" }
+            if (streamingIdx >= 0) {
+                msgs.subList(0, streamingIdx) + unconfirmedOptimisticUsers + msgs.subList(streamingIdx, msgs.size)
+            } else {
+                msgs + unconfirmedOptimisticUsers
+            }
+        }
 
         val subs = ((p["subagents"] as? JsonArray)?.mapNotNull { el ->
             runCatching {
@@ -1365,18 +1403,21 @@ class MonitorRepository(
             runCatching { parseModelOption(el.jsonObject, parsedSession.source) }.getOrNull()
         } ?: emptyList())
         if (streamModels.isNotEmpty()) {
-            if (parsedSession.source == "codex") _codexModels.value = streamModels
-            else _antigravityModels.value = streamModels
+            when (parsedSession.source.lowercase()) {
+                "codex" -> _codexModels.value = streamModels
+                "dsh" -> _dshModels.value = streamModels
+                else -> _antigravityModels.value = streamModels
+            }
         }
         val effectiveModels = streamModels.ifEmpty {
-            if (parsedSession.source == "codex") _codexModels.value else _antigravityModels.value
+            modelsForSource(parsedSession.source)
         }
 
         val freshDetail = SessionDetailState(
             session = parsedSession,
             cdpAvailable = cdpAvail,
             availableModels = effectiveModels,
-            messages = msgs,
+            messages = mergedMsgs,
             subagents = subs,
             artifacts = arts,
             loading = false,

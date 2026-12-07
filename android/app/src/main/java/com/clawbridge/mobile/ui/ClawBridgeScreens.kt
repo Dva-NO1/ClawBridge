@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -53,7 +52,6 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SmartToy
@@ -104,7 +102,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -117,6 +114,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.clawbridge.mobile.data.AppSettings
 import com.clawbridge.mobile.data.CodexOpenAiQuotaUi
+import com.clawbridge.mobile.data.DshAccountQuotaUi
 import com.clawbridge.mobile.data.LanPairingSnapshot
 import com.clawbridge.mobile.data.ModelOptionUi
 import com.clawbridge.mobile.data.MonitorRepository
@@ -166,6 +164,7 @@ fun ClawBridgeMainApp(
     val projectCreation by monitorRepository.projectCreation.collectAsState()
     val antigravityModels by monitorRepository.antigravityModels.collectAsState()
     val codexModels by monitorRepository.codexModels.collectAsState()
+    val dshModels by monitorRepository.dshModels.collectAsState()
     val sessionDrafts by settingsStore.draftsFlow.collectAsState()
 
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
@@ -352,6 +351,7 @@ fun ClawBridgeMainApp(
                 defaultProjectsRootHint = appSettings.projectsRootDir,
                 antigravityModels = antigravityModels,
                 codexModels = codexModels,
+                dshModels = dshModels,
                 onCreateProject = { name, src, modelId, modelLabel, prompt ->
                     monitorRepository.createNewProject(name, src, modelId, modelLabel, prompt)
                 },
@@ -873,7 +873,17 @@ internal fun HomeScreen(
             nowMs = nowMs
         )
 
-        // 5B. Antigravity 反重力客户端配额
+        // 5B. DSH 桌面端账户与余额（DeepSeek Harness）
+        ClientSectionHeader(
+            source = "dsh",
+            title = "DSH 桌面端账户",
+            trailing = quotaState.dshQuota?.planName ?: "DeepSeek"
+        )
+        DshAccountQuotaCard(
+            dshQuota = quotaState.dshQuota
+        )
+
+        // 5C. Antigravity 反重力客户端配额
         ClientSectionHeader(
             source = "antigravity",
             title = "Antigravity 客户端额度",
@@ -1188,6 +1198,135 @@ private fun CodexOpenAiQuotaCard(
 }
 
 @Composable
+private fun DshAccountQuotaCard(
+    dshQuota: DshAccountQuotaUi?,
+) {
+    Card(
+        shape = ClawDimens.CardShape,
+        colors = CardDefaults.cardColors(containerColor = ClawColors.Surface),
+        border = ClawDimens.HairlineBorder,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dsh_quota_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(ClawDimens.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when {
+                dshQuota?.pausedBySafetyGate == true -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "DeepSeek Harness 安全隔离",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = ClawColors.TextPrimary
+                        )
+                        Surface(
+                            color = ClawColors.WarningBg,
+                            shape = ClawDimens.BadgeShape,
+                            border = BorderStroke(1.dp, ClawColors.WarningBorder)
+                        ) {
+                            Text(
+                                text = "待批准启用",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ClawColors.Warning,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "当前处于零接触安全隔离保护中，不触碰电脑正在运行的 DSH 任务；批准开启后将实时同步会话与余额。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClawColors.TextSecondary
+                    )
+                }
+
+                dshQuota == null || !dshQuota.available -> {
+                    Text(
+                        text = "等待桌面端同步 DeepSeek Harness 账户与状态...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ClawColors.TextMuted
+                    )
+                }
+
+                else -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = dshQuota.accountLabel.ifBlank { "DeepSeek 官方账户" },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = ClawColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "支持 DeepSeek-V4-Pro / V4.1-Flash · 1M 上下文",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ClawColors.TextMuted
+                            )
+                        }
+                        if (!dshQuota.bonusBalance.isNullOrBlank()) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                color = ClawColors.AccentSoft,
+                                shape = ClawDimens.BadgeShape,
+                                border = BorderStroke(1.dp, ClawColors.AccentBorder)
+                            ) {
+                                Text(
+                                    text = "赠金 ${dshQuota.bonusBalance}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ClawColors.Accent,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (!dshQuota.cnyBalance.isNullOrBlank() || !dshQuota.usdBalance.isNullOrBlank()) {
+                        HorizontalDivider(color = ClawColors.Border.copy(alpha = 0.65f), thickness = 1.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "可用充值余额",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                                color = ClawColors.TextSecondary
+                            )
+                            val balDisplay = buildString {
+                                if (!dshQuota.cnyBalance.isNullOrBlank()) append("¥${dshQuota.cnyBalance}")
+                                if (!dshQuota.usdBalance.isNullOrBlank() && dshQuota.usdBalance != "0.00") {
+                                    if (isNotEmpty()) append(" · ")
+                                    append("$${dshQuota.usdBalance}")
+                                }
+                            }.ifBlank { "¥0.00" }
+                            Text(
+                                text = balDisplay,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                color = ClawColors.Accent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun QuotaDualWindowCard(
     title: String,
     subtitle: String,
@@ -1354,10 +1493,10 @@ internal fun SessionsScreen(
     connState: ConnectionUiState,
     sessions: List<SessionSummaryUi>,
     pinnedIds: Set<String>,
-    sessionDrafts: Map<String, String> = emptyMap(),
     onRefresh: () -> Unit,
     onTogglePin: (String) -> Unit,
     onOpenSession: (SessionSummaryUi) -> Unit,
+    sessionDrafts: Map<String, String> = emptyMap(),
     initialViewMode: SessionViewMode = SessionViewMode.TIME,
     initialSearchQuery: String = "",
     initialSourceFilter: String = "all",
@@ -1367,6 +1506,7 @@ internal fun SessionsScreen(
     defaultProjectsRootHint: String = "",
     antigravityModels: List<ModelOptionUi> = emptyList(),
     codexModels: List<ModelOptionUi> = emptyList(),
+    dshModels: List<ModelOptionUi> = emptyList(),
     onCreateProject: (String, String, String, String, String) -> Unit = { _, _, _, _, _ -> },
     onClearProjectError: () -> Unit = {},
     onRefreshModels: () -> Unit = {},
@@ -1403,6 +1543,7 @@ internal fun SessionsScreen(
             projectCreation = projectCreation,
             antigravityModels = antigravityModels,
             codexModels = codexModels,
+            dshModels = dshModels,
             onRefreshModels = onRefreshModels,
             onOpenSettings = {
                 showCreateDialog = false
@@ -1430,22 +1571,39 @@ internal fun SessionsScreen(
         sessions.map { buildSessionDisplayModel(it) }
     }
 
-    val agyStat = remember(sessions) {
-        val sub = sessions.filter { it.source == "antigravity" }
-        DesktopSoftwareStat(
-            sourceKey = "antigravity",
-            total = sub.size,
-            running = sub.count { it.status == "running" },
-            waiting = sub.count { it.status == "waiting_approval" },
-        )
-    }
-    val codexStat = remember(sessions) {
-        val sub = sessions.filter { it.source == "codex" }
-        DesktopSoftwareStat(
-            sourceKey = "codex",
-            total = sub.size,
-            running = sub.count { it.status == "running" },
-            waiting = sub.count { it.status == "waiting_approval" },
+    val (agyStat, codexStat, dshStat) = remember(sessions) {
+        var agyTotal = 0
+        var agyRunning = 0
+        var agyWaiting = 0
+        var codexTotal = 0
+        var codexRunning = 0
+        var codexWaiting = 0
+        var dshTotal = 0
+        var dshRunning = 0
+        var dshWaiting = 0
+        for (item in sessions) {
+            when (item.source) {
+                "antigravity" -> {
+                    agyTotal++
+                    if (item.status == "running") agyRunning++
+                    else if (item.status == "waiting_approval") agyWaiting++
+                }
+                "codex" -> {
+                    codexTotal++
+                    if (item.status == "running") codexRunning++
+                    else if (item.status == "waiting_approval") codexWaiting++
+                }
+                "dsh" -> {
+                    dshTotal++
+                    if (item.status == "running") dshRunning++
+                    else if (item.status == "waiting_approval") dshWaiting++
+                }
+            }
+        }
+        Triple(
+            DesktopSoftwareStat("antigravity", agyTotal, agyRunning, agyWaiting),
+            DesktopSoftwareStat("codex", codexTotal, codexRunning, codexWaiting),
+            DesktopSoftwareStat("dsh", dshTotal, dshRunning, dshWaiting),
         )
     }
 
@@ -1454,6 +1612,7 @@ internal fun SessionsScreen(
         when (sourceFilter) {
             "antigravity" -> displayModels.filter { it.raw.source == "antigravity" }
             "codex" -> displayModels.filter { it.raw.source == "codex" }
+            "dsh" -> displayModels.filter { it.raw.source == "dsh" }
             else -> displayModels
         }
     }
@@ -1601,16 +1760,17 @@ internal fun SessionsScreen(
             onOpenSettings = onOpenSettings,
             onNewProjectClick = {
                 onClearProjectError()
-                if (antigravityModels.isEmpty() || codexModels.isEmpty()) onRefreshModels()
+                if (antigravityModels.isEmpty() || codexModels.isEmpty() || dshModels.isEmpty()) onRefreshModels()
                 showCreateDialog = true
             }
         )
 
-        // Row 1 (Tier 1 HERO): Branded Desktop Software Switcher (反重力 Antigravity / Codex)
+        // Tier 1 HERO: Primary Desktop Software Switcher (反重力 Antigravity / Codex / DSH)
         DesktopSoftwareSelectorBlock(
             totalSessions = sessions.size,
             agyStat = agyStat,
             codexStat = codexStat,
+            dshStat = dshStat,
             selectedSource = sourceFilter,
             onSelectSource = { sourceFilter = it }
         )
@@ -1623,7 +1783,7 @@ internal fun SessionsScreen(
             onSelectViewMode = { viewModeName = it.name }
         )
 
-        // Row 3 (Tier 2 SECONDARY): Flat Borderless Inline Status Tabs
+        // Tier 2 SECONDARY: Flat Inline Status Filter Tabs (全部状态 / 进行中 / 待确认 / 已完成)
         SessionsStatusFilterStrip(
             statusFilter = statusFilter,
             selectedSource = sourceFilter,
@@ -1922,7 +2082,6 @@ private fun CompactSessionRow(
     onLongClick: () -> Unit,
 ) {
     val item = model.raw
-    val cleanDraft = remember(draftText) { draftText.trim().replace(Regex("\\s+"), " ") }
     val isRunning = item.status == "running"
     val isWaiting = item.status == "waiting_approval"
     val isError = item.status == "error"
@@ -2041,9 +2200,9 @@ private fun CompactSessionRow(
                                 )
                             }
                         }
-                        if (cleanDraft.isNotEmpty()) {
+                        if (draftText.isNotBlank()) {
                             Text(
-                                text = "[草稿] $cleanDraft",
+                                text = "[草稿] ${draftText.replace('\n', ' ').trim()}",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium
@@ -2144,7 +2303,7 @@ private fun CompactSessionRow(
 
         if (showBottomDivider) {
             HorizontalDivider(
-                modifier = Modifier.padding(start = 66.dp, end = ClawDimens.ScreenPadding),
+                modifier = Modifier.padding(start = 80.dp, end = ClawDimens.ScreenPadding),
                 thickness = 0.5.dp,
                 color = ClawColors.Border.copy(alpha = 0.7f)
             )
@@ -2154,29 +2313,56 @@ private fun CompactSessionRow(
 
 @Composable
 private fun CompactSourceBadge(source: String) {
-    val isCodex = source == "codex"
-    val bg = if (isCodex) ClawColors.BadgeCodexBg else ClawColors.BadgeAgyBg
-    val border = if (isCodex) ClawColors.BadgeCodexBorder else ClawColors.BadgeAgyBorder
-    val fg = if (isCodex) ClawColors.BadgeCodexText else ClawColors.BadgeAgyText
+    val srcLower = source.lowercase()
+    val bg = when (srcLower) {
+        "codex" -> ClawColors.BadgeCodexBg
+        "dsh" -> ClawColors.BadgeDshBg
+        else -> ClawColors.BadgeAgyBg
+    }
+    val border = when (srcLower) {
+        "codex" -> ClawColors.BadgeCodexBorder
+        "dsh" -> ClawColors.BadgeDshBorder
+        else -> ClawColors.BadgeAgyBorder
+    }
+    val fg = when (srcLower) {
+        "codex" -> ClawColors.BadgeCodexText
+        "dsh" -> ClawColors.BadgeDshText
+        else -> ClawColors.BadgeAgyText
+    }
+    val label = when (srcLower) {
+        "codex" -> "Codex"
+        "dsh" -> "DSH"
+        else -> "AGY"
+    }
     Surface(
         color = bg,
         shape = RoundedCornerShape(7.dp),
         border = BorderStroke(1.dp, border),
-        modifier = Modifier.width(42.dp)
+        modifier = Modifier.width(56.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(vertical = 4.dp)
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 4.dp)
         ) {
-            Text(
-                text = if (isCodex) "Codex" else "AGY",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = fg,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                ClientBrandIcon(
+                    source = srcLower,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = fg,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
@@ -2213,6 +2399,7 @@ internal fun CreateProjectDialog(
     projectCreation: ProjectCreationState,
     antigravityModels: List<ModelOptionUi>,
     codexModels: List<ModelOptionUi>,
+    dshModels: List<ModelOptionUi> = emptyList(),
     onRefreshModels: () -> Unit,
     onOpenSettings: () -> Unit,
     onConfirmCreate: (String, String, String, String, String) -> Unit,
@@ -2228,6 +2415,7 @@ internal fun CreateProjectDialog(
             projectCreation = projectCreation,
             antigravityModels = antigravityModels,
             codexModels = codexModels,
+            dshModels = dshModels,
             onOpenSettings = onOpenSettings,
             onConfirmCreate = onConfirmCreate,
             onDismiss = onDismiss,
@@ -2242,6 +2430,7 @@ internal fun CreateProjectDialogCard(
     projectCreation: ProjectCreationState,
     antigravityModels: List<ModelOptionUi>,
     codexModels: List<ModelOptionUi>,
+    dshModels: List<ModelOptionUi> = emptyList(),
     onOpenSettings: () -> Unit,
     onConfirmCreate: (String, String, String, String, String) -> Unit,
     onDismiss: () -> Unit,
@@ -2253,7 +2442,11 @@ internal fun CreateProjectDialogCard(
     var initialPrompt by rememberSaveable { mutableStateOf("") }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
-    val activeModelList = if (selectedSource == "codex") codexModels else antigravityModels
+    val activeModelList = when (selectedSource) {
+        "codex" -> codexModels
+        "dsh" -> dshModels
+        else -> antigravityModels
+    }
     val cleanFolder = folderName.trim().trimEnd('.', ' ')
     val previewFullPath = remember(effectiveProjectsRoot, cleanFolder) {
         val base = effectiveProjectsRoot.trimEnd('\\', '/')
@@ -2305,14 +2498,15 @@ internal fun CreateProjectDialogCard(
                     }
                 }
 
-                // Engine Switcher: Antigravity vs Codex
+                // Engine Switcher: Antigravity vs Codex vs DSH
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(
-                        "antigravity" to "Antigravity 项目",
-                        "codex" to "Codex 项目"
+                        "antigravity" to "Antigravity",
+                        "codex" to "Codex",
+                        "dsh" to "DSH"
                     ).forEach { (srcKey, srcTitle) ->
                         val active = selectedSource == srcKey
                         Surface(
@@ -2331,16 +2525,29 @@ internal fun CreateProjectDialogCard(
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 8.dp)
+                                modifier = Modifier.padding(vertical = 9.dp, horizontal = 5.dp)
                             ) {
-                                Text(
-                                    text = srcTitle,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                                    ),
-                                    color = if (active) ClawColors.OnPrimary else ClawColors.TextSecondary,
-                                    maxLines = 1
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    ClientBrandIcon(
+                                        source = srcKey,
+                                        tint = if (active) ClawColors.OnPrimary else Color.Unspecified,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = srcTitle,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                        ),
+                                        color = if (active) ClawColors.OnPrimary else ClawColors.TextSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -2728,7 +2935,7 @@ internal fun SettingsScreenContent(
                     label = { Text("电脑项目根目录路径") },
                     placeholder = {
                         Text(
-                            workspaceConfig.defaultDesktopDir.ifBlank { "C:\\Users\\Developer\\Desktop" }
+                            workspaceConfig.defaultDesktopDir.ifBlank { "C:\\Users\\DevUser\\Desktop" }
                         )
                     },
                     singleLine = true,

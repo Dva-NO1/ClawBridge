@@ -75,6 +75,7 @@ enum class HeaderKind {
 }
 
 private val GENERIC_CODEX_TITLE_RE = Regex("^Codex\\s*会话\\s*([0-9a-fA-F-]{4,})$", RegexOption.IGNORE_CASE)
+private val GENERIC_DSH_TITLE_RE = Regex("^DSH\\s*会话\\s*(session-)?([0-9a-fA-F-]{4,})$", RegexOption.IGNORE_CASE)
 private val GENERIC_AGY_TITLE_RE = Regex("^(Antigravity\\s*会话\\s*[0-9a-fA-F-]*|未命名会话)$", RegexOption.IGNORE_CASE)
 private val PURE_HEX_ID_RE = Regex("^[0-9a-fA-F-]{6,}$")
 private val LEADING_BRACKET_MODEL_RE = Regex("^\\[([A-Za-z0-9._:/-]+)]\\s*")
@@ -109,7 +110,7 @@ private fun normalizeForDupCompare(text: String): String {
 internal fun isMeaningfulProject(project: String): Boolean {
     val p = project.trim()
     if (p.isEmpty()) return false
-    return p !in setOf("未分组对话", "未分组项目", "默认项目", "默认工作区", "Codex", "Codex CLI", "Antigravity")
+    return p !in setOf("未分组对话", "未分组项目", "默认项目", "默认工作区", "Codex", "Codex CLI", "Antigravity", "DSH", "DeepSeek Harness")
 }
 
 private fun compactModelLabel(raw: String): String {
@@ -154,12 +155,14 @@ internal fun buildSessionDisplayModel(item: SessionSummaryUi): SessionDisplayMod
 
     val isGenericId = rawTitleClean.isBlank() ||
         GENERIC_CODEX_TITLE_RE.matches(rawTitleClean) ||
+        GENERIC_DSH_TITLE_RE.matches(rawTitleClean) ||
         GENERIC_AGY_TITLE_RE.matches(rawTitleClean) ||
         PURE_HEX_ID_RE.matches(rawTitleClean)
 
     val previewIsMeaningfulText = cleanPreview.isNotBlank() &&
         cleanPreview != "Codex 会话" &&
         cleanPreview != "Codex 会话记录" &&
+        cleanPreview != "DSH 会话就绪" &&
         !cleanPreview.matches(Regex("^共\\s*\\d+\\s*步$"))
 
     val displayTitle: String
@@ -174,11 +177,19 @@ internal fun buildSessionDisplayModel(item: SessionSummaryUi): SessionDisplayMod
                 truncateTitleSnippet(cleanPreview, 22)
             }
             isMeaningfulProject(projectLabel) -> {
-                val clientName = if (item.source == "codex") "Codex" else "Antigravity"
+                val clientName = when (item.source) {
+                    "codex" -> "Codex"
+                    "dsh" -> "DSH"
+                    else -> "Antigravity"
+                }
                 "$projectLabel · $clientName 对话"
             }
             else -> {
-                val clientName = if (item.source == "codex") "Codex 对话" else "未命名对话"
+                val clientName = when (item.source) {
+                    "codex" -> "Codex 对话"
+                    "dsh" -> "DSH 对话"
+                    else -> "未命名对话"
+                }
                 "$clientName · $shortId"
             }
         }
@@ -240,6 +251,7 @@ internal fun buildSessionDisplayModel(item: SessionSummaryUi): SessionDisplayMod
         append(item.id).append(' ')
         append(item.source).append(' ')
         if (item.source == "antigravity") append("agy ")
+        if (item.source == "dsh") append("deepseek ")
     }.lowercase(Locale.ROOT)
 
     return SessionDisplayModel(
@@ -262,6 +274,7 @@ internal fun matchesSessionFilters(
 ): Boolean {
     if (sourceFilter == "antigravity" && model.raw.source != "antigravity") return false
     if (sourceFilter == "codex" && model.raw.source != "codex") return false
+    if (sourceFilter == "dsh" && model.raw.source != "dsh") return false
 
     val st = model.raw.status
     val statusOk = when (statusFilter) {

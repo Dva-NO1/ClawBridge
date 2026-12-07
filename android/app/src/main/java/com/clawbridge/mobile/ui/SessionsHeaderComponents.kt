@@ -29,9 +29,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -47,7 +45,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -183,13 +180,15 @@ internal fun SessionsWorkspaceBar(
 }
 
 /**
- * Tier 1 HERO: Primary Desktop Software Switcher (反重力 Antigravity / Codex)
+ * Tier 1 HERO: Primary Desktop Software Switcher (反重力 Antigravity / Codex / DSH)
+ * Placed directly on ClawColors.Canvas for crisp surface elevation in both Dark & Light themes.
  */
 @Composable
 internal fun DesktopSoftwareSelectorBlock(
     totalSessions: Int,
     agyStat: DesktopSoftwareStat,
     codexStat: DesktopSoftwareStat,
+    dshStat: DesktopSoftwareStat,
     selectedSource: String,
     onSelectSource: (String) -> Unit,
 ) {
@@ -198,6 +197,7 @@ internal fun DesktopSoftwareSelectorBlock(
             .fillMaxWidth()
             .testTag("desktop_software_section")
     ) {
+        // Section Header Row: "桌面软件" + "全部 (N)" capsule toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -238,6 +238,7 @@ internal fun DesktopSoftwareSelectorBlock(
             )
         }
 
+        // 3-Column Equal-Width, Equal-Height Branded Desktop App Cards
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -249,7 +250,6 @@ internal fun DesktopSoftwareSelectorBlock(
             DesktopSoftwareCard(
                 title = "反重力",
                 subtitle = "Antigravity",
-                icon = Icons.Rounded.RocketLaunch,
                 stat = agyStat,
                 isSelected = selectedSource == "antigravity",
                 brandBg = ClawColors.BadgeAgyBg,
@@ -264,7 +264,6 @@ internal fun DesktopSoftwareSelectorBlock(
             DesktopSoftwareCard(
                 title = "Codex",
                 subtitle = "OpenAI CLI",
-                icon = Icons.Rounded.Terminal,
                 stat = codexStat,
                 isSelected = selectedSource == "codex",
                 brandBg = ClawColors.BadgeCodexBg,
@@ -272,6 +271,20 @@ internal fun DesktopSoftwareSelectorBlock(
                 brandText = ClawColors.BadgeCodexText,
                 tag = "filter_source_codex",
                 onClick = { onSelectSource("codex") },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            )
+            DesktopSoftwareCard(
+                title = "DSH",
+                subtitle = "DeepSeek",
+                stat = dshStat,
+                isSelected = selectedSource == "dsh",
+                brandBg = ClawColors.BadgeDshBg,
+                brandBorder = ClawColors.BadgeDshBorder,
+                brandText = ClawColors.BadgeDshText,
+                tag = "filter_source_dsh",
+                onClick = { onSelectSource("dsh") },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -336,7 +349,6 @@ private fun AllSourcesToggleCapsule(
 private fun DesktopSoftwareCard(
     title: String,
     subtitle: String,
-    icon: ImageVector,
     stat: DesktopSoftwareStat,
     isSelected: Boolean,
     brandBg: Color,
@@ -369,10 +381,10 @@ private fun DesktopSoftwareCard(
             color = if (ClawColors.isDark) brandBorder else brandText.copy(alpha = 0.35f)
         )
     }
-    val iconTint = if (isSelected) {
-        if (brandText.luminance() > 0.45f) Color(0xFF0A1220) else Color.White
+    val selectedBadgeIconTint = if (brandText.luminance() > 0.45f) {
+        Color(0xFF0A1220)
     } else {
-        if (stat.total == 0) brandText.copy(alpha = 0.78f) else brandText
+        Color.White
     }
 
     val countText = if (stat.total > 999) "999+" else "${stat.total}"
@@ -395,6 +407,7 @@ private fun DesktopSoftwareCard(
             .testTag(tag)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
+            // Top accent strip overlaid inside clipped card so unselected/selected never shifts vertically
             if (isSelected) {
                 Box(
                     modifier = Modifier
@@ -418,16 +431,15 @@ private fun DesktopSoftwareCard(
                 ) {
                     Surface(
                         color = iconBadgeBg,
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(7.dp),
                         border = iconBadgeBorder,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(24.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier.size(13.dp)
+                            ClientBrandIcon(
+                                source = stat.sourceKey,
+                                tint = if (isSelected) selectedBadgeIconTint else Color.Unspecified,
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                     }
@@ -512,6 +524,7 @@ private fun DesktopSoftwareCard(
 
 /**
  * Row 2: Instant Search Bar + Segmented View Switcher (时间 | 项目).
+ * Naturally separates Tier 1 (Desktop Software cards) from Tier 2 (Inline Status tabs).
  */
 @Composable
 internal fun SessionsSearchAndViewBar(
@@ -600,6 +613,7 @@ internal fun SessionsSearchAndViewBar(
             }
         }
 
+        // Segmented control: 时间 | 项目
         Surface(
             color = ClawColors.Surface,
             shape = RoundedCornerShape(10.dp),
@@ -664,6 +678,7 @@ private fun SegmentedViewTab(
 
 /**
  * Tier 2 SECONDARY: Flat Borderless Inline Status Tabs hugging the list top hairline divider.
+ * Uses a completely distinct visual grammar from Tier 1 cards (no rounded box frames).
  */
 @Composable
 internal fun SessionsStatusFilterStrip(
@@ -677,6 +692,7 @@ internal fun SessionsStatusFilterStrip(
     val activeIndicatorColor = when (selectedSource) {
         "antigravity" -> ClawColors.BadgeAgyText
         "codex" -> ClawColors.BadgeCodexText
+        "dsh" -> ClawColors.BadgeDshText
         else -> ClawColors.Primary
     }
 

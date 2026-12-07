@@ -12,9 +12,9 @@
 | 目标场景 | 需要执行的章节 |
 | :--- | :--- |
 | **仅让外部 AI Agent 远程驱动 Windows 上的 Antigravity** | **第 1 节（中继）** → **第 3 节（Agent 版 Host + Caller）** |
-| **仅让手机在同一局域网（Wi-Fi）下控制 Windows 电脑** | **第 2 节（Windows 电脑端）** → **第 4 节（Android 手机端）** |
-| **让手机通过 5G 外网 + 局域网双模式控制 Windows 电脑** | **第 1 节（中继）** → **第 2 节（Windows 电脑端）** → **第 4 节（Android 手机端）** |
-| **全栈部署（手机 + 外部 AI Agent 同时共享同一中继与同一台电脑）** | **第 1 节 → 第 2 节 → 第 3 节 → 第 4 节**（各组件端口、进程、配对通道完全隔离，零冲突共存） |
+| **仅让手机在同一局域网（Wi-Fi）下控制 Windows 电脑** | **第 2 节（Windows 电脑端）** → **第 4 节（Android 手机端）** 或 **第 5 节（iOS 手机端）** |
+| **让手机通过 5G 外网 + 局域网双模式控制 Windows 电脑** | **第 1 节（中继）** → **第 2 节（Windows 电脑端）** → **第 4 节（Android 手机端）** 或 **第 5 节（iOS 手机端）** |
+| **全栈部署（Android / iOS 手机 + 外部 AI Agent 同时共享同一中继与同一台电脑）** | **第 1 节 → 第 2 节 → 第 3 节 → 第 4 / 5 节**（各组件端口、进程、配对通道完全隔离，且多部手机可同时在线零互踢） |
 
 ### 仓库内置幂等一键脚本清单
 
@@ -26,6 +26,8 @@
 | **Agent 版 Host 安装配对** | `agent/scripts/install-agent-service.ps1` | Windows PowerShell | 同一 `RelayUrl` 下若已有有效配对凭证则自动复用（传 `-RotateTokens` 才轮换），覆盖注册 `ClawBridgeAgentHost` 计划任务且绝不触碰手机版 `ClawBridge` |
 | **Agent 版 Host 卸载** | `agent/scripts/uninstall-agent-service.ps1` | Windows PowerShell | 仅停止并清理 `ClawBridgeAgentHost` 计划任务与对应守护进程；传 `-PurgeData` 才清理 `tasks.json` 与审计日志 |
 | **Agent 版独立配对签发** | `agent/scripts/provision-pair.mjs` | Node.js >= 20 | 仅执行中继配对与双令牌生成，不修改系统计划任务 |
+| **iOS 跨端协议与静态安全审计** | `ios/Verification/ProtoAudit/run-proto-audit.mjs` + `ios/Verification/E2EHarness/audit-ios-sources.mjs` | Node.js >= 22.5 + Python 3.10+ | 纯只读隔离审计（自动将临时 `APPDATA` 重定向至 `os.tmpdir()`，零改动本机 `%APPDATA%\clawbridge` 生产配置） |
+| **iOS 未签名 Release IPA 打包** | `ios/scripts/build-unsigned-ipa.sh` | macOS (`Xcode 15.2+` + `xcodegen`) | 幂等清理临时 DerivedData、重新生成 `ClawBridge.xcodeproj`、校验 4 份 Plist/Entitlements 与 `arm64` 架构并输出 `.ipa` 及 `.sha256` |
 
 ---
 
@@ -413,7 +415,101 @@ adb shell pidof com.clawbridge.mobile
 
 ---
 
-## 5. 全栈部署总验收速查表
+## 5. iOS 手机端验证与打包部署（`ios/` · 协议审计 / macOS 构建 / 免 Mac 云端 IPA）
+
+> 面向终端人类用户的侧载指南（AltStore / SideStore / Sideloadly / TrollStore）与配对步骤详见 **[../ios/README.md](../ios/README.md)**。
+
+### 5.1 环境检查命令（Preflight Checks）
+
+1. **本地协议契约与静态安全审计（Windows / Linux / macOS 均支持）**：
+   ```bash
+   node -v
+   node -e "import('node:sqlite').then(() => console.log('NODE_SQLITE_OK'))"
+   python3 --version 2>/dev/null || python --version
+   ```
+   - **通过标准**：`Node.js >= v22.5.0`（输出 `NODE_SQLITE_OK`），且 `python3` 或 `python` 版本 **>= `3.10`**。
+
+2. **本地模拟器测试与无签名 `.ipa` 编译（仅 macOS 需要；无 Mac 时改走 GitHub Actions 云端流水线）**：
+   ```bash
+   sw_vers
+   xcodebuild -version
+   xcodegen --version
+   xcrun simctl list devices available | grep -i "iPhone" | head -n 5
+   ```
+   - **通过标准**：`macOS >= 14.0`、`Xcode >= 15.2`、`xcodegen` 已安装（未安装则执行 `brew install xcodegen`），且存在至少一台可用 iPhone 模拟器。
+
+### 5.2 按顺序执行的确切命令
+
+#### 阶段 A：执行跨平台协议向量与 35 项静态安全审计（任意系统必跑）
+
+在仓库根目录执行（纯只读隔离校验，不触碰本机 `%APPDATA%\clawbridge`）：
+
+```bash
+npm ci --prefix bridge --no-audit --no-fund
+PYTHONDONTWRITEBYTECODE=1 node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all
+node ios/Verification/E2EHarness/audit-ios-sources.mjs --ci
+```
+
+#### 阶段 B1（macOS 环境）：运行 6 组 SwiftPM 模拟器 XCTest 并一键打包未签名 `.ipa`
+
+```bash
+# 1. 移除可能存在的临时 .xcodeproj，确保 xcodebuild 直接解析 ios/Package.swift
+rm -rf ios/ClawBridge.xcodeproj
+
+# 2. 运行全部 6 组模拟器单元测试（Protocol / Security / Transport / Core / Platform / UI）
+(
+  cd ios
+  xcodebuild test \
+    -scheme ClawBridgeIOS-Package \
+    -destination "platform=iOS Simulator,name=iPhone 16" \
+    -test-timeouts-enabled YES \
+    -default-test-execution-time-allowance 30 \
+    CODE_SIGNING_ALLOWED=NO
+)
+
+# 3. 一键生成工程、校验 4 份 Plist/Entitlements、编译 Release arm64 主程序 + 3 扩展并打包 .ipa
+bash ios/scripts/build-unsigned-ipa.sh
+```
+
+#### 阶段 B2（无 Mac 环境）：通过 GitHub Actions `macos-15` 获取未签名 `.ipa`
+
+仓库已内置 [../.github/workflows/ios-unsigned-ipa.yml](../.github/workflows/ios-unsigned-ipa.yml)（工作流名称 **`Build Unsigned iOS IPA`**）：
+- 推送 `ios/**` 变更或在 GitHub Actions 页面手动触发 `workflow_dispatch`；
+- 等待 `Protocol Vectors & Static Security Audit`（`ubuntu-latest`）与 `Simulator XCTest (A-F) & Unsigned Release IPA`（`macos-15`）全部通过后，下载 Artifact **`ClawBridge-iOS-v2.3.5-unsigned-ipa`**，交付用户通过 AltStore / SideStore / Sideloadly / TrollStore 安装并输入第 2 节桌面桥生成的 6 位配对码完成绑定。
+
+### 5.3 每一步的成功判据
+
+```bash
+# 判据 1：跨平台协议审计退出码为 0，输出 JSON 中 "ok": true 且 "productionClawBridgeUntouched": true
+PYTHONDONTWRITEBYTECODE=1 node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all
+
+# 判据 2：iOS 静态安全与源码平衡审计退出码为 0，输出 JSON 中 "ok": true, "total": 35, "passed": 35
+node ios/Verification/E2EHarness/audit-ios-sources.mjs --ci
+
+# 判据 3（macOS 打包后）：校验未签名 IPA 压缩包结构完整且伴生 SHA-256 文件一致
+unzip -t dist/ClawBridge-iOS-v2.3.5-unsigned.ipa
+(cd dist && shasum -a 256 -c ClawBridge-iOS-v2.3.5-unsigned.ipa.sha256)
+```
+
+- **成功标志**：
+  1. `run-proto-audit.mjs --module all` 退出码 `0`（53 种 Protocol v1 消息类型与 163 条黄金向量全部对齐）；
+  2. `audit-ios-sources.mjs --ci` 退出码 `0`（`35/35` 静态安全、幂等性、v2.3.5 功能对齐与 Swift 括号词法平衡全部通过）；
+  3. macOS 或 GitHub Actions `macos-15` 下 `xcodebuild test` 输出 `** TEST SUCCEEDED **`，`build-unsigned-ipa.sh` 输出 `SUCCESS: Unsigned iOS IPA packaged and verified!`，且 `shasum -a 256 -c` 输出 `OK`。
+
+### 5.4 失败时的排查路径
+
+1. **`run-proto-audit.mjs` 报 `Cannot find package 'ws'` 或 `PYTHON_AUDITOR_EXEC_ERROR`**：
+   - 未安装 `bridge/` 依赖或未找到 Python → 先在仓库根目录执行 `npm ci --prefix bridge`，并确认 `python3`（或 `python`）在 `PATH` 中可用。
+2. **`xcodebuild test -scheme ClawBridgeIOS-Package` 报找不到 `ClawBridgeIOS-Package` Scheme**：
+   - `ios/` 目录下已存在 `xcodegen` 生成的 `ClawBridge.xcodeproj`，导致 `xcodebuild` 优先读取了 `.xcodeproj` 而非 `Package.swift` → 先执行 `rm -rf ios/ClawBridge.xcodeproj` 后重跑模拟器测试（后续执行 `build-unsigned-ipa.sh` 会自动重新生成 `.xcodeproj`）。
+3. **`build-unsigned-ipa.sh` 报 `ERROR: xcodegen not found`**：
+   - 在 macOS 执行 `brew install xcodegen` 安装后重试。
+4. **用户使用免费 Apple ID（AltStore / SideStore / Sideloadly）侧载时报 `Maximum App IDs reached`（超出 3 个 App ID 限制）**：
+   - 未签名 `.ipa` 内含 `1` 个主 App + `3` 个原生扩展（共 4 个 Bundle ID），而 Apple 免费账号限制同时激活 3 个 App ID → 提示用户在侧载工具弹窗中选择 **「Remove App Extensions（仅安装主 App）」**，主 App 全部核心功能不受影响；如需保留全部扩展，需使用付费 Apple 开发者账号或支持 TrollStore 的系统版本。
+
+---
+
+## 6. 全栈部署总验收速查表
 
 部署完毕后，AI Agent 可按此表做最终逐项自检并向用户输出结构化交付摘要：
 
@@ -424,3 +520,4 @@ adb shell pidof com.clawbridge.mobile
 | **Windows Agent Host 在线** | `Get-ScheduledTask -TaskName "ClawBridgeAgentHost"` | `State = Running` |
 | **外部 AI Agent 远程派活闭环** | `node agent/cli/clawbridge-agent.mjs status` | `exitCode = 0`，`"hostOnline": true`，`"loggedIn": true` |
 | **Android 手机客户端就绪** | `adb shell pm path com.clawbridge.mobile`（或已构建出 APK 产物） | 输出已安装包路径或 APK 文件路径 |
+| **iOS 手机客户端审计与打包就绪** | `PYTHONDONTWRITEBYTECODE=1 node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all` + `node ios/Verification/E2EHarness/audit-ios-sources.mjs --ci` | 退出码均为 `0`（`"ok": true`、`35/35` 通过），并产出或由 Actions 下载 `ClawBridge-iOS-v2.3.5-unsigned.ipa` |

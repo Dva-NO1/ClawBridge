@@ -142,12 +142,14 @@ fun filterSymbolSuggestions(
             } else {
                 val qNorm = q.replace('\\', '/').trimStart('/')
                 val seen = LinkedHashSet<String>()
+                // 1. Direct relative-path prefix match
                 for (p in normalized) {
                     if (p.startsWith(qNorm, ignoreCase = true)) {
                         seen.add(p)
                         if (seen.size >= maxFileItems) break
                     }
                 }
+                // 2. File basename prefix match (when user types filename directly after @)
                 if (seen.size < maxFileItems && !qNorm.contains('/')) {
                     for (p in normalized) {
                         val base = p.substringAfterLast('/')
@@ -210,7 +212,7 @@ internal fun SymbolAutocompletePopupBar(
     val accentColor = when (trigger.kind) {
         SymbolTriggerKind.COMMAND -> ClawColors.Accent
         SymbolTriggerKind.SKILL -> ClawColors.BadgeCodexText
-        SymbolTriggerKind.FILE -> ClawColors.Info
+        SymbolTriggerKind.FILE -> ClawColors.BadgeDshText
     }
     val headerIcon = when (trigger.kind) {
         SymbolTriggerKind.COMMAND -> Icons.Rounded.Terminal
@@ -228,6 +230,7 @@ internal fun SymbolAutocompletePopupBar(
             .testTag("symbol_autocomplete_popup")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Compact header bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

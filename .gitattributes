@@ -1,0 +1,7 @@
+# Ensure shell scripts, GitHub Actions workflows, and iOS sources always use LF
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.swift text eol=lf
+*.plist text eol=lf
+*.entitlements text eol=lf

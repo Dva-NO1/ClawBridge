@@ -1,6 +1,6 @@
 # 构建与打包指南 (BUILD.md)
 
-本文档说明如何在全新环境中分别构建 **中继服务 (`relay/`)**、**Windows 桌面桥 (`bridge/`)**、**Android 客户端 (`android/`)** 与 **Agent 版 (`agent/`)**。
+本文档说明如何在全新环境中分别构建 **中继服务 (`relay/`)**、**Windows 桌面桥 (`bridge/`)**、**Android 客户端 (`android/`)**、**Agent 版 (`agent/`)** 与 **iOS 客户端 (`ios/`)**。
 
 ---
 
@@ -170,3 +170,70 @@ npm run selftest:mock
 ### Windows Host 一键安装与配对
 
 详见 [agent/README.md](./agent/README.md) 与 [docs/AGENT_DEPLOY.md](./docs/AGENT_DEPLOY.md)。
+
+---
+
+## 5. iOS 客户端 (`ios/`)
+
+完整侧载安装（AltStore / SideStore / Sideloadly / TrollStore）、双模式配对与配置项手册请参阅 **[ios/README.md](./ios/README.md)**。
+
+### 环境要求
+- **本地源码编译与模拟器测试（macOS）**：
+  - **macOS 14+** 与 **Xcode 15.2+**（内置 Swift 5.9 工具链与 iOS 16.0+ SDK）
+  - **XcodeGen**（用于根据 `ios/project.yml` 生成 `ClawBridge.xcodeproj`，安装命令：`brew install xcodegen`）
+- **跨平台协议契约与静态安全审计（Windows / Linux / macOS 通用）**：
+  - **Node.js ≥ 22.5**（依赖内置 `node:sqlite` 加载 `bridge/` 实时协议基准）与 **Python 3.11+**
+- **无 Mac 环境云端构建**：
+  - 直接使用仓库内置的 GitHub Actions 工作流 [`.github/workflows/ios-unsigned-ipa.yml`](./.github/workflows/ios-unsigned-ipa.yml)（基于 `macos-15` Runner 自动测试并产出未签名 `.ipa`）。
+
+### 5.1 运行跨平台协议向量与静态安全审计（任意系统）
+
+在仓库根目录执行：
+
+```bash
+npm ci --prefix bridge
+PYTHONDONTWRITEBYTECODE=1 node ios/Verification/ProtoAudit/run-proto-audit.mjs --module all
+node ios/Verification/E2EHarness/audit-ios-sources.mjs --ci
+```
+
+### 5.2 运行 SwiftPM 模拟器单元测试 (`XCTest`)
+
+> 注意：执行 SwiftPM 包测试前，若 `ios/` 下此前生成过 `ClawBridge.xcodeproj`，请先移除该临时工程目录（`rm -rf ios/ClawBridge.xcodeproj`），以确保 `xcodebuild` 直接解析 `ios/Package.swift` 中的 `ClawBridgeIOS-Package` Scheme。
+
+```bash
+cd ios
+rm -rf ClawBridge.xcodeproj
+xcodebuild test \
+  -scheme ClawBridgeIOS-Package \
+  -destination "platform=iOS Simulator,name=iPhone 16" \
+  CODE_SIGNING_ALLOWED=NO
+```
+该命令会在 iOS 模拟器上完整运行 6 组测试套件（`ClawBridgeProtocolTests`、`ClawBridgeSecurityTests`、`ClawBridgeTransportTests`、`ClawBridgeCoreTests`、`ClawBridgePlatformTests`、`ClawBridgeUITests`），覆盖 53 种 Protocol v1 消息类型与 163 条跨端黄金测试向量。
+
+### 5.3 使用 XcodeGen 生成 Xcode 工程并真机调试
+
+```bash
+cd ios
+brew install xcodegen   # 若尚未安装
+xcodegen generate --spec project.yml
+open ClawBridge.xcodeproj
+```
+生成过程会严格保留磁盘上已有的 4 份 `Info.plist` 与 `.entitlements`（主应用 `ClawBridgeApp` + `ClawBridgeShareExtension` + `ClawBridgeNotificationServiceExtension` + `ClawBridgeWidgetExtension`）。在 Xcode 的 **Signing & Capabilities** 中配置你自己的 Apple Developer Team（个人免费账号可仅先构建 `ClawBridgeApp` Target）即可连接 iPhone 真机编译运行。
+
+### 5.4 打包未签名 Release `.ipa`（本地脚本 / GitHub Actions `macos-15`）
+
+#### 方式 A：在 macOS 本地一键打包
+在仓库根目录运行内置打包与完整性审计脚本：
+
+```bash
+bash ios/scripts/build-unsigned-ipa.sh
+# 可选指定版本标签：CLAWBRIDGE_IOS_VERSION=v2.3.5 bash ios/scripts/build-unsigned-ipa.sh
+```
+脚本会自动调用 `xcodegen generate --spec project.yml`、校验全部 4 份 `Info.plist` / `.entitlements` 关键权限键、无签名编译 `Release`（`iphoneos`）主程序与 3 个内嵌 `.appex` 扩展、使用 `lipo -archs` 验证 `arm64` 架构完整性，最终在 `dist/` 目录生成：
+- `dist/ClawBridge-iOS-v2.3.5-unsigned.ipa`
+- `dist/ClawBridge-iOS-v2.3.5-unsigned.ipa.sha256`
+
+#### 方式 B：通过 GitHub Actions (`macos-15`) 免 Mac 云端构建
+推送 `ios/**` 变更或在 GitHub 仓库 **Actions → `Build Unsigned iOS IPA`**（[`.github/workflows/ios-unsigned-ipa.yml`](./.github/workflows/ios-unsigned-ipa.yml)）点击 **Run workflow**：
+1. `protocol-and-static-audit`（`ubuntu-latest`）：执行跨平台协议向量校验与静态安全审计；
+2. `build-and-test-ios-unsigned-ipa`（`macos-15`）：校验 XcodeGen Plist/Entitlements、启动 iOS 模拟器运行全部 6 组 `ClawBridgeIOS-Package` XCTest，并调用 `bash ios/scripts/build-unsigned-ipa.sh` 上传 `ClawBridge-iOS-v2.3.5-unsigned-ipa` 构建产物，可直接下载后用 AltStore / SideStore / Sideloadly / TrollStore 侧载安装。

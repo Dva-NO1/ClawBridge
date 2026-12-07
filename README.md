@@ -10,13 +10,14 @@ ClawBridge 由三部分组成：**自建中继服务（`relay/`，仅外网跨�
 
 ---
 
-## 三个版本怎么选
+## 版本怎么选
 
 ClawBridge 提供面向**人类手机远程控制**与面向**外部 AI Agent 编程调用**的两套客户端体系，并共用同一套自建轻量 WSS 中继服务（`relay/`）。按你的使用场景直接进入对应手册即可：
 
 | 版本 / 组件 | 仓库目录 | 适合谁 / 典型场景 | 详细使用手册（含前置条件、全命令、配置项与排障） |
 | :--- | :--- | :--- | :--- |
 | **Android 手机端** | [`android/`](./android/) | 想在安卓手机上随时查看电脑 Antigravity / Codex 会话、发消息/图片/文件、切模型、锁屏 PIN 审批的人类用户（需搭配电脑端 `bridge/`） | **[android/README.md](./android/README.md)** |
+| **iOS 手机端** | [`ios/`](./ios/) | 想在 iPhone / iPad（iOS 16.0+）上通过同一 Wi-Fi 内网直连或自建 WSS 中继管理电脑 Antigravity / Codex / DSH 会话、使用 `/` `$` `@` 符号补全、查看四池配额、PIN + Face ID 审批及三大原生扩展的人类用户（支持免 Mac 云端打包未签名 `.ipa` 侧载，需搭配电脑端 `bridge/`） | **[ios/README.md](./ios/README.md)** |
 | **Windows 电脑端（桌面桥）** | [`bridge/`](./bridge/) | 手机版的 Windows 被控端：静默常驻系统托盘，同时提供同一 Wi-Fi「`18791` 内网直连」与跨网「WSS 外网中继」双通道（人类手机远程必装） | **[bridge/README.md](./bridge/README.md)** |
 | **Agent 版（Host + CLI）** | [`agent/`](./agent/) | 想让云端或本地的另一个 AI Agent（如 Muse / Claude Code / 自动化流水线）通过纯 JSON CLI 远程在电脑新建项目、派发 Antigravity 任务、轮询进度并取回产出的开发者或 AI 助手（无需手机参与） | **[agent/README.md](./agent/README.md)** · **[CLI 深入指南](./agent/docs/AGENT_EDITION_GUIDE.md)** |
 
@@ -96,11 +97,24 @@ ClawBridge 提供面向**人类手机远程控制**与面向**外部 AI Agent �
 
 ```text
 ClawBridge/
+├── .github/workflows/
+│   └── ios-unsigned-ipa.yml      # [iOS 云端构建] GitHub Actions 协议/安全审计、模拟器 XCTest 与未签名 Release .ipa 打包流水线
 ├── android/                      # [手机版 · 客户端] Android 原生 App (Kotlin + Jetpack Compose)
 │   ├── README.md                 # Android 手机端详细安装、配对与内外网设置手册
 │   ├── app/src/main/             # 客户端源码 (UI、WebSocket 双通道、Keystore、前台保活服务)
 │   ├── app/src/test/             # Robolectric Compose 单元测试与 UI 审计测试
 │   └── keystore.properties.example
+├── ios/                          # [手机版 · 客户端] iOS / iPadOS 原生 App (Swift 5.9 + SwiftUI, iOS 16.0+)
+│   ├── README.md                 # iOS 手机端详细侧载/Xcode 编译、双模配对与使用手册
+│   ├── Package.swift             # SwiftPM 六模块核心包 (Protocol / Security / Transport / Core / Platform / UI) + XCTest
+│   ├── project.yml               # XcodeGen 工程配置 (ClawBridgeApp 主程序 + Share / Widget / Notification 3 个原生扩展)
+│   ├── App/                      # iOS 主应用入口、Info.plist、Entitlements 与 AppIntents 快捷指令
+│   ├── Extensions/               # Share / Widget / Notification Service 三大 iOS 原生扩展
+│   ├── Sources/                  # Swift 核心源码 (双通道状态机、Keychain + PIN/Face ID、四池配额、符号补全 UI)
+│   ├── Tests/                    # 6 组模拟器 XCTest 单元测试套件与黄金协议向量校验
+│   ├── TestVectors/              # 跨端共享 Protocol v1 黄金测试向量 (protocol_v1_vectors.json)
+│   ├── Verification/             # 跨平台协议契约审计 (ProtoAudit) 与 35 项静态安全审计/E2E 套件 (E2EHarness)
+│   └── scripts/                  # macOS 一键无签名 Release .ipa 打包校验脚本 (build-unsigned-ipa.sh)
 ├── bridge/                       # [手机版 · 电脑端] Windows 桌面桥与静默托盘控制台
 │   ├── README.md                 # Windows 桌面桥详细安装、配置、自启与多手机配对手册
 │   ├── src/                      # 15 个核心桥模块 (Antigravity/Codex 驱动、双通道服务) + selftest-loopback.mjs
@@ -144,6 +158,8 @@ ClawBridge/
 | 目录 / 文件 | 所属版本 | 存放内容与作用 |
 | :--- | :--- | :--- |
 | [`android/`](./android/) | **Android 手机端** | Kotlin + Jetpack Compose 原生安卓客户端源码、Gradle 构建配置与 Robolectric 单元测试；编译产物为手机安装的 APK。 |
+| [`ios/`](./ios/) | **iOS 手机端** | Swift 5.9 + SwiftUI 原生 iOS / iPadOS 客户端（iOS 16.0+，含主 App + Share / Widget / Notification Service 3 个原生扩展）、XcodeGen / SwiftPM 工程、模拟器 XCTest 及跨平台协议与静态安全审计套件；编译产物为支持侧载或重签名的 `.ipa`。 |
+| [`.github/workflows/ios-unsigned-ipa.yml`](./.github/workflows/ios-unsigned-ipa.yml) | **iOS 云端 CI 打包** | GitHub Actions 自动化工作流：在 `ubuntu-latest` 运行跨平台协议向量与静态安全审计，并在 `macos-15` 执行 6 组模拟器 XCTest 后自动打包产出未签名 Release `.ipa` 与 SHA-256 校验值。 |
 | [`bridge/`](./bridge/) | **Windows 电脑端（手机版被控端）** | 供手机连接的 Windows 桌面桥（Node.js 核心服务 + C# WPF 托盘程序 `ClawBridgeDesktop.exe` + 计划任务一键安装/卸载脚本），负责同时对接本地 Antigravity 与 Codex CLI。 |
 | [`agent/`](./agent/) | **Agent 版（电脑端 Host + 外部调用端 CLI）** | 供外部 AI Agent 远程操控本机 Antigravity 的独立套件：`agent/host/` 运行在 Windows 电脑后台（`ClawBridgeAgentHost`），`agent/cli/` 部署在云端/外部机器供 AI Agent 通过 JSON CLI 下发项目与任务指令。 |
 | [`relay/`](./relay/) | **VPS 中继服务（手机版跨网 + Agent 版共用）** | 部署在公网 Linux VPS 上的轻量 WSS 转发服务及 `deploy.sh` 幂等一键部署脚本；仅负责 SHA-256 令牌鉴权、6 位配对码交换与按 `pairId` 隔离转发，不存储明文聊天记录，手机通道与 Agent 通道并行互不干扰。 |
@@ -275,6 +291,7 @@ cd android
 
 - **[docs/AGENT_DEPLOY.md](./docs/AGENT_DEPLOY.md)** — 面向 AI Agent 的结构化一键部署手册（环境检查、幂等脚本、每步成功判据与排障路径）
 - **[android/README.md](./android/README.md)** — Android 手机端使用手册（APK 安装/自编译、内网直连与外网中继设置、配对与常见问题）
+- **[ios/README.md](./ios/README.md)** — iOS / iPadOS 手机端使用手册（免 Mac 云端打包未签名 `.ipa` 侧载 / Xcode 源码编译、内网直连与外网中继设置、配对与常见问题）
 - **[bridge/README.md](./bridge/README.md)** — Windows 电脑端桌面桥手册（一键安装、双通道配置、多手机配对、开机自启与卸载）
 - **[agent/README.md](./agent/README.md)** — Agent 版使用手册（Host 与 Caller CLI 安装、凭证与环境变量逐项说明、AI 派单示例）
 - **[agent/docs/AGENT_EDITION_GUIDE.md](./agent/docs/AGENT_EDITION_GUIDE.md)** — Agent 版深入指南（零中继改动原理、CLI 全命令 JSON Schema 与安全沙箱边界）

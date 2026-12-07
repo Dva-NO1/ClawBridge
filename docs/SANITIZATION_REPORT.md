@@ -50,3 +50,18 @@
 - 本机用户名路径标识 — **0 命中**
 - Cloudflare 隧道配置与证书凭据引用 — **0 命中**
 - 原签名密钥库密码、真实 token、个人设备/会话 UUID、个人项目目录名 — **0 命中**
+
+---
+
+## 4. 2026-12-07 增量脱敏记录（iOS v2.3.5 & Android v2.3.5 开源同步）
+
+本次增量同步将完整的原生 **iOS / iPadOS 客户端（`ios/`，v2.3.5 / Build `20305`）**、云端打包工作流（`.github/workflows/ios-unsigned-ipa.yml`）以及 **Android v2.3.5** 功能对齐更新合并至 `ClawBridge-OSS/`，并完成了以下专项脱敏与零泄漏核验：
+
+| 范围 / 文件路径（相对 `ClawBridge-OSS/`） | 脱敏检查与替换项 | 处理结果 |
+|---|---|---|
+| `ios/Sources/ClawBridgeProtocol/ProtocolConstants.swift` | 默认外网中继地址占位符 | 严格固定为安全占位符 `wss://relay.example.com`（与 `android/.../SettingsStore.kt` 及 `ios/README.md` 完全一致），未配置真实自建中继前不发起外连 |
+| `ios/TestVectors/protocol_v1_vectors.json`、`ios/Tests/**` | 跨平台黄金测试向量与单元测试夹具中的中继域名、工作区路径及示例项目名 | 已配置中继测试用例统一使用非真实合成测试域名（如 `wss://relay.clawbridge.example`），本地路径统一使用通用示例路径（如 `C:/Users/DevUser/...` 或 `C:\Users\<用户>\Desktop`），项目名统一使用通用英文示例名（如 `mobile-workspace` / `demo-project`） |
+| `ios/Verification/E2EHarness/*.mjs`、`ios/Verification/ProtoAudit/*` | 端到端验证与协议审计套件中的中继地址、Python 缓存产物 | 外网测试地址统一读取环境变量 `CLAWBRIDGE_E2E_WAN_URL` 并回退至 `wss://relay.example.com`，零硬编码个人中继域名；清理全部 `__pycache__/` 与 `*.pyc` 缓存文件 |
+| `ios/project.yml`、`ios/scripts/build-unsigned-ipa.sh`、`.github/workflows/ios-unsigned-ipa.yml` | Apple Developer Team ID、签名证书与构建脚本凭据 | `DEVELOPMENT_TEAM` 置空、无签名构建参数 `CODE_SIGNING_ALLOWED=NO`，零个人 Apple ID / Team ID / Provisioning Profile 残留 |
+| `android/app/build.gradle.kts`、`android/app/src/main/**`、`android/app/src/test/**` | Android v2.3.5 品牌图标、会话头/详情组件、符号补全与跨端共享向量测试同步 | 完整保留 `SettingsStore.kt` 的 `wss://relay.example.com` 默认占位符与无密钥库配置；清理并替换全部单元测试（含双模审计、功能回归与共享协议向量测试）中的本地用户绝对路径、个人域名与本地中文测试工作区名称 |
+| 全仓文本与 Git 索引全局扫描（`ios/`、`android/`、`bridge/`、`relay/`、`agent/`、`.github/`、`docs/`） | 个人域名、个人公网 IPv4、本机管理员/用户目录路径、个人昵称、本地私有项目名、真实 `cbag1_` / `cbhost1_` 令牌及 `.keystore` / `.jks` / `local.properties` / `*.pyc` | 全量正则扫描与文件审计均为 **0 命中**；跨平台协议审计（`run-proto-audit.mjs --module all`）与 35 项 iOS 静态安全审计（`audit-ios-sources.mjs --ci`）全部通过 |
